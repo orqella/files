@@ -405,7 +405,7 @@ function VideoPreview({ file, root, wsPath, mode, src, onError }) {
     <div className="files-preview-player">
       <video
         ref={videoRef}
-        className="files-preview-media"
+        className={`files-preview-media${ready ? " is-ready" : ""}`}
         src={mode === "mse" ? undefined : src}
         controls
         playsInline
@@ -684,7 +684,11 @@ function FilesApp({ context }) {
   const videoModes = useMemo(() => {
     const modes = [];
     if (isDesktop) {
-      if (capabilities.ffmpeg && mediaSourceSupport()) modes.push("mse");
+      // Start desktop video through the transcode stream immediately. The
+      // sidecar reports an error if ffmpeg is unavailable, which falls back to
+      // direct playback; waiting for the capability probe here leaves the
+      // preview blank while a large direct file is prepared.
+      if (mediaSourceSupport()) modes.push("mse");
       if (capabilities.hls && canUseMedia(context) && supportsNativeHls()) modes.push("hls");
       if (canUseMedia(context)) modes.push("direct");
     } else {
@@ -1011,7 +1015,10 @@ function FilesApp({ context }) {
             </div>
             <div className={`files-preview-body${preview.kind === "text" ? " is-text" : ""}`}>
               {preview.loading ? (
-                <p className="muted">Loading preview…</p>
+                <div className="files-preview-loading" role="status" aria-live="polite">
+                  <span className="files-preview-spinner" aria-hidden="true" />
+                  <span>Loading preview…</span>
+                </div>
               ) : preview.error ? (
                 <div className="files-preview-message">
                   <p>{preview.error}</p>
