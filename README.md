@@ -26,8 +26,21 @@ renames, or deletes files.
 
 ## Install
 
+Open **Settings → General → Install module** and select **Files**. The curated
+index pins the exact signed release commit.
+
+For local development:
+
 ```bash
 orqella module dev ./files
+```
+
+A direct git install verifies the publisher signature. Trust the Orqella
+publisher first:
+
+```bash
+orqella module trust 7e96fd727aee79537a879ce702242d9e09b995509a2c5dbbf45d24fd9f46687d --label Orqella
+orqella module install https://github.com/orqella/files
 ```
 
 Open Settings → Modules → Files and grant `backend`, `downloads`, `storage`,
@@ -123,10 +136,10 @@ orqella module check .
 - Large downloads are limited by the viewing client. The desktop app and a
   desktop browser stream normally; the Link browser client buffers app and API
   responses, so very large downloads should use a native client.
-- The iOS and Android native shells do not have download handlers yet. The
-  shell now keeps the dashboard intact and shows a clear message instead of
-  navigating to the file; saving files in those apps needs native
-  `WKDownload` / `DownloadListener` work.
+- Saving files in the iOS and Android apps requires a shell with the native
+  download bridge. Current apps save through the platform downloader; older
+  shells keep the dashboard intact and show a clear message instead of
+  navigating to the file.
 - The module is read-only by design. Uploads, rename, and delete are future
   work and need their own permission and sidecar policy.
 

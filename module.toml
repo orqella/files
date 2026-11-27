@@ -1,9 +1,9 @@
 schema = 1
 id = "files"
 name = "Files"
-version = "0.1.0"
+version = "0.2.0"
 api_version = "1"
-description = "Browse and download files from this machine."
+description = "Browse, preview, and download files from this machine."
 entry = "ui/index.html"
 overview = "ui/overview.html"
 overview_default = true
