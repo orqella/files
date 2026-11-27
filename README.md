@@ -38,7 +38,10 @@ pending.
 - **Download** on a single file saves it with native browser progress.
   A folder or multi-selection downloads as a zip when archive downloads are
   enabled.
-- Double-clicking a file downloads it; double-clicking a folder opens it.
+- Tapping or double-clicking a file opens an in-page preview for images and
+  text instead of navigating the dashboard. Use **Download** in the preview to
+  save the file.
+- Double-clicking a folder opens it.
 
 Root choices and the last path are stored per machine through the module
 `storage` API. They are not written into the module config.
@@ -80,8 +83,10 @@ orqella module check .
 - Large downloads are limited by the viewing client. The desktop app and a
   desktop browser stream normally; the Link browser client buffers app and API
   responses, so very large downloads should use a native client.
-- The iOS and Android native shells need their own download handlers before
-  they can save files.
+- The iOS and Android native shells do not have download handlers yet. The
+  shell now keeps the dashboard intact and shows a clear message instead of
+  navigating to the file; saving files in those apps needs native
+  `WKDownload` / `DownloadListener` work.
 - The module is read-only by design. Uploads, rename, and delete are future
   work and need their own permission and sidecar policy.
 

@@ -75,6 +75,20 @@ function errorText(error) {
   return message;
 }
 
+function formatBytes(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return "—";
+  if (number < 1024) return `${Math.round(number)} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let size = number / 1024;
+  let index = 0;
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024;
+    index += 1;
+  }
+  return `${size >= 10 ? Math.round(size) : size.toFixed(1)} ${units[index]}`;
+}
+
 function FilesApp({ context }) {
   const node = NODE(context);
   const config = context?.config || {};
@@ -89,6 +103,7 @@ function FilesApp({ context }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [toast, setToast] = useState(null);
+  const [preview, setPreview] = useState(null);
   const [truncated, setTruncated] = useState(false);
   const generation = useRef(0);
   const toastTimer = useRef(null);
@@ -258,16 +273,39 @@ function FilesApp({ context }) {
     }
   }, [config.archive_downloads, root, showToast]);
 
+  const openPreview = useCallback(async (file) => {
+    if (!file || file.isDir) return;
+    if (file.kind === "symlink" || file.kind === "other") {
+      showToast("Symlinks and special files cannot be previewed.", true);
+      return;
+    }
+    setPreview({ file, loading: true });
+    try {
+      const query = new URLSearchParams({ root, path: file.id });
+      const result = await api(`/api/preview?${query}`);
+      setPreview({ file, loading: false, ...result });
+    } catch (previewError) {
+      setPreview({ file, loading: false, error: errorText(previewError) });
+    }
+  }, [root, showToast]);
+
+  useEffect(() => {
+    if (!preview) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setPreview(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [preview]);
+
   const onFileAction = useCallback((data) => {
     if (data.id === ChonkyActions.OpenFiles.id) {
       const target = data.payload?.targetFile || data.payload?.files?.[0];
       if (!target) return;
       if (target.isDir) {
         loadWith(root, target.id, hidden);
-      } else if (target.kind === "symlink" || target.kind === "other") {
-        showToast("Symlinks and special files cannot be opened.", true);
       } else {
-        download([target]);
+        openPreview(target);
       }
       return;
     }
@@ -283,7 +321,7 @@ function FilesApp({ context }) {
       showToast("This browser is read-only.", true);
       loadWith(root, path, hidden);
     }
-  }, [download, hidden, loadWith, path, root, showToast]);
+  }, [download, hidden, loadWith, openPreview, path, root, showToast]);
 
   const fileActions = useMemo(
     () => [ChonkyActions.DownloadFiles],
@@ -348,6 +386,84 @@ function FilesApp({ context }) {
           />
         )}
       </section>
+
+      {preview ? (
+        <div
+          className="files-preview-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setPreview(null);
+          }}
+        >
+          <section
+            className="files-preview"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Preview ${preview.file.name}`}
+          >
+            <header className="files-preview-head">
+              <div>
+                <p className="eyebrow">Preview</p>
+                <h2>{preview.file.name}</h2>
+                <p className="small muted">
+                  {formatBytes(preview.size ?? preview.file.size)}
+                  {preview.content_type ? ` · ${preview.content_type}` : ""}
+                  {preview.truncated ? " · truncated" : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close preview"
+                onClick={() => setPreview(null)}
+              >
+                ×
+              </button>
+            </header>
+            <div className="files-preview-body">
+              {preview.loading ? (
+                <p className="muted">Loading preview…</p>
+              ) : preview.error ? (
+                <div className="files-preview-message">
+                  <p>{preview.error}</p>
+                </div>
+              ) : preview.kind === "image" && preview.data ? (
+                <img
+                  src={`data:${preview.content_type};base64,${preview.data}`}
+                  alt={preview.file.name}
+                  onError={() => setPreview((current) => (
+                    current
+                      ? {
+                        ...current,
+                        kind: "none",
+                        error: "This image format cannot be previewed in this browser. Download it to open it locally.",
+                      }
+                      : current
+                  ))}
+                />
+              ) : preview.kind === "text" ? (
+                <pre>{preview.text}</pre>
+              ) : (
+                <div className="files-preview-message">
+                  <p>No inline preview for this file type.</p>
+                </div>
+              )}
+            </div>
+            <footer className="files-preview-foot">
+              <button
+                type="button"
+                className="button"
+                onClick={() => download([preview.file])}
+                disabled={preview.loading}
+              >
+                Download
+              </button>
+              <button type="button" className="button ghost" onClick={() => setPreview(null)}>
+                Close
+              </button>
+            </footer>
+          </section>
+        </div>
+      ) : null}
 
       {toast ? (
         <div className={`files-toast${toast.bad ? " bad" : ""}`} role="status">

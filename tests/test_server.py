@@ -77,6 +77,23 @@ class FilesServerTests(unittest.TestCase):
         with self.assertRaises(self.server.ApiError):
             self.server.parse_range("bytes=20-30", 10)
 
+    def test_previews_text_and_images(self):
+        text = self.server.preview_payload(str(self.home), "/Documents/note.txt")
+        self.assertEqual(text["kind"], "text")
+        self.assertEqual(text["text"], "hello")
+        image = self.home / "pixel.png"
+        image.write_bytes(
+            bytes.fromhex(
+                "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4"
+                "890000000d49444154789c6360000002000154a24f5f0000000049454e44ae42"
+                "6082"
+            )
+        )
+        result = self.server.preview_payload(str(self.home), "/pixel.png")
+        self.assertEqual(result["kind"], "image")
+        self.assertEqual(result["content_type"], "image/png")
+        self.assertTrue(result["data"])
+
 
 if __name__ == "__main__":
     unittest.main()

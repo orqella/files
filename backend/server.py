@@ -13,6 +13,7 @@ the other first-party modules.
 """
 from __future__ import annotations
 
+import base64
 import hmac
 import json
 import mimetypes
@@ -38,8 +39,91 @@ CHUNK = 256 * 1024
 MAX_ENTRIES = 5000
 MAX_ARCHIVE_FILES = 20000
 MAX_ARCHIVE_BYTES = 100 * 1024 ** 3
+MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024
+MAX_TEXT_PREVIEW_BYTES = 256 * 1024
 FOLLOW_SYMLINKS = bool(CONFIG.get("follow_symlinks", False))
 ALLOW_PROTECTED = bool(CONFIG.get("allow_protected", False))
+
+IMAGE_EXTENSIONS = {
+    ".avif",
+    ".bmp",
+    ".gif",
+    ".heic",
+    ".heif",
+    ".ico",
+    ".jpeg",
+    ".jpg",
+    ".png",
+    ".svg",
+    ".tif",
+    ".tiff",
+    ".webp",
+}
+IMAGE_MIME_BY_EXTENSION = {
+    ".avif": "image/avif",
+    ".bmp": "image/bmp",
+    ".gif": "image/gif",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+    ".ico": "image/x-icon",
+    ".jpeg": "image/jpeg",
+    ".jpg": "image/jpeg",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".webp": "image/webp",
+}
+TEXT_EXTENSIONS = {
+    ".bash",
+    ".c",
+    ".cfg",
+    ".cjs",
+    ".conf",
+    ".cpp",
+    ".css",
+    ".csv",
+    ".env",
+    ".fish",
+    ".go",
+    ".graphql",
+    ".h",
+    ".hpp",
+    ".html",
+    ".ini",
+    ".java",
+    ".js",
+    ".json",
+    ".jsonc",
+    ".jsx",
+    ".kt",
+    ".log",
+    ".lua",
+    ".mjs",
+    ".md",
+    ".markdown",
+    ".php",
+    ".pl",
+    ".proto",
+    ".py",
+    ".r",
+    ".rb",
+    ".rs",
+    ".sh",
+    ".sql",
+    ".svelte",
+    ".swift",
+    ".toml",
+    ".ts",
+    ".tsv",
+    ".tsx",
+    ".txt",
+    ".vue",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".zsh",
+}
 
 
 def fallback_home() -> str:
@@ -318,6 +402,77 @@ def collect_archive(root_raw: str, paths: list[str]) -> tuple[list[tuple[str, st
     return entries, total
 
 
+def preview_payload(root_raw: str, virtual: str) -> dict:
+    _, real, _ = resolve_path(root_raw, virtual)
+    if not os.path.isfile(real):
+        raise ApiError(400, "not a regular file")
+    size = os.path.getsize(real)
+    extension = os.path.splitext(real)[1].lower()
+    guessed = mimetypes.guess_type(real)[0] or "application/octet-stream"
+    is_image = guessed.startswith("image/") or extension in IMAGE_EXTENSIONS
+    if is_image:
+        content_type = guessed if guessed.startswith("image/") else IMAGE_MIME_BY_EXTENSION.get(
+            extension, "application/octet-stream"
+        )
+        if size > MAX_IMAGE_PREVIEW_BYTES:
+            return {
+                "kind": "none",
+                "content_type": content_type,
+                "size": size,
+                "reason": "too_large",
+            }
+        with open(real, "rb") as handle:
+            data = handle.read(MAX_IMAGE_PREVIEW_BYTES + 1)
+        if len(data) > MAX_IMAGE_PREVIEW_BYTES:
+            return {
+                "kind": "none",
+                "content_type": content_type,
+                "size": size,
+                "reason": "too_large",
+            }
+        return {
+            "kind": "image",
+            "content_type": content_type,
+            "size": size,
+            "data": base64.b64encode(data).decode("ascii"),
+        }
+    is_text = (
+        guessed.startswith("text/")
+        or guessed
+        in (
+            "application/json",
+            "application/ld+json",
+            "application/xml",
+            "application/javascript",
+            "application/x-javascript",
+            "application/x-yaml",
+            "application/toml",
+        )
+        or extension in TEXT_EXTENSIONS
+    )
+    if is_text:
+        content_type = guessed if guessed != "application/octet-stream" else "text/plain"
+        with open(real, "rb") as handle:
+            raw = handle.read(MAX_TEXT_PREVIEW_BYTES + 1)
+        truncated = len(raw) > MAX_TEXT_PREVIEW_BYTES
+        raw = raw[:MAX_TEXT_PREVIEW_BYTES]
+        if b"\x00" in raw[:4096]:
+            return {
+                "kind": "none",
+                "content_type": content_type,
+                "size": size,
+                "reason": "binary",
+            }
+        return {
+            "kind": "text",
+            "content_type": content_type,
+            "size": size,
+            "text": raw.decode("utf-8", "replace"),
+            "truncated": truncated,
+        }
+    return {"kind": "none", "content_type": guessed, "size": size}
+
+
 def parse_range(value: str, size: int) -> tuple[int, int, bool]:
     text = value.strip()
     if not text.lower().startswith("bytes="):
@@ -416,6 +571,10 @@ class Handler(BaseHTTPRequestHandler):
                 virtual = (query.get("path") or ["/"])[0]
                 hidden = (query.get("hidden") or ["0"])[0] in ("1", "true", "yes")
                 return self.send_json(200, list_directory(root, virtual, hidden))
+            if parsed.path == "/api/preview":
+                root = (query.get("root") or [""])[0]
+                virtual = (query.get("path") or [""])[0]
+                return self.send_json(200, preview_payload(root, virtual))
             if parsed.path == "/download":
                 return self.download(parsed)
             return self.send_json(404, {"error": "not found"})
