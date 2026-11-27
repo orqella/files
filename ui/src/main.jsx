@@ -442,6 +442,10 @@ function FilesApp({ context }) {
                 />
               ) : preview.kind === "text" ? (
                 <pre>{preview.text}</pre>
+              ) : preview.reason === "too_large" ? (
+                <div className="files-preview-message">
+                  <p>This file is too large to preview inline. Download it to open it locally.</p>
+                </div>
               ) : (
                 <div className="files-preview-message">
                   <p>No inline preview for this file type.</p>
