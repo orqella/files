@@ -133,6 +133,207 @@ function canUseMedia(context) {
   return !origin || location.origin === origin;
 }
 
+const MSE_MIMES = [
+  'video/mp4; codecs="avc1.4d4029,mp4a.40.2"',
+  'video/mp4; codecs="avc1.640029,mp4a.40.2"',
+  'video/mp4; codecs="avc1.4d401f,mp4a.40.2"',
+  'video/mp4; codecs="avc1.42E01E,mp4a.40.2"',
+  'video/mp4; codecs="avc1.4d4029"',
+  "video/mp4",
+];
+
+function supportsNativeHls() {
+  try {
+    return document.createElement("video").canPlayType("application/vnd.apple.mpegurl") !== "";
+  } catch (_) {
+    return false;
+  }
+}
+
+function mediaSourceSupport() {
+  const Ctor = window.ManagedMediaSource || window.MediaSource || null;
+  if (!Ctor) return null;
+  let tester = null;
+  if (window.MediaSource && typeof window.MediaSource.isTypeSupported === "function") {
+    tester = window.MediaSource.isTypeSupported.bind(window.MediaSource);
+  } else if (typeof Ctor.isTypeSupported === "function") {
+    tester = Ctor.isTypeSupported.bind(Ctor);
+  }
+  let mimes = MSE_MIMES.slice();
+  if (tester) {
+    const supported = MSE_MIMES.filter((mime) => {
+      try {
+        return tester(mime);
+      } catch (_) {
+        return false;
+      }
+    });
+    mimes = supported.length ? supported : MSE_MIMES.slice(0, 2);
+  }
+  return { Ctor, mimes };
+}
+
+function streamWsUrl(root, path, wsPath) {
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const query = new URLSearchParams({ root, path });
+  return `${scheme}://${location.host}${wsPath}/ws/stream?${query}`;
+}
+
+function VideoPreview({ file, root, wsPath, mode, src, onError }) {
+  const videoRef = useRef(null);
+
+  useEffect(() => {
+    if (mode !== "mse") return undefined;
+    const video = videoRef.current;
+    if (!video) return undefined;
+    const support = mediaSourceSupport();
+    if (!support) {
+      onError();
+      return undefined;
+    }
+    let source = null;
+    let buffer = null;
+    let socket = null;
+    let objectUrl = "";
+    let closed = false;
+    let failed = false;
+    let started = false;
+    let received = 0;
+    const queue = [];
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      try { if (socket) socket.close(); } catch (_) {}
+      socket = null;
+      try {
+        if (source && source.readyState === "open" && !(buffer && buffer.updating)) {
+          source.endOfStream();
+        }
+      } catch (_) {}
+      try {
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      } catch (_) {}
+      if (objectUrl) {
+        try { URL.revokeObjectURL(objectUrl); } catch (_) {}
+        objectUrl = "";
+      }
+    };
+
+    const fail = () => {
+      if (failed || closed) return;
+      failed = true;
+      cleanup();
+      onError();
+    };
+
+    const pump = () => {
+      if (closed || !buffer || buffer.updating || !queue.length) return;
+      if (!source || source.readyState !== "open") return;
+      const chunk = queue.shift();
+      try {
+        buffer.appendBuffer(chunk);
+      } catch (_) {
+        fail();
+      }
+    };
+
+    const maybeEnd = () => {
+      if (closed || !source || source.readyState !== "open" || !buffer) return;
+      if (socket && socket.readyState !== WebSocket.CLOSED) return;
+      if (queue.length || buffer.updating) return;
+      try { source.endOfStream(); } catch (_) {}
+    };
+
+    try {
+      source = new support.Ctor();
+      objectUrl = URL.createObjectURL(source);
+      video.src = objectUrl;
+      video.play().catch(() => {});
+    } catch (_) {
+      fail();
+      return cleanup;
+    }
+
+    source.addEventListener("sourceopen", () => {
+      for (const mime of support.mimes) {
+        try {
+          buffer = source.addSourceBuffer(mime);
+          break;
+        } catch (_) {
+          buffer = null;
+        }
+      }
+      if (!buffer) {
+        fail();
+        return;
+      }
+      try { buffer.mode = "segments"; } catch (_) {}
+      const onUpdate = () => {
+        pump();
+        if (!started && buffer && buffer.buffered.length) {
+          const end = buffer.buffered.end(buffer.buffered.length - 1);
+          if (end > 0.4) {
+            started = true;
+            video.play().catch(() => {});
+          }
+        }
+        maybeEnd();
+      };
+      buffer.addEventListener("updateend", onUpdate);
+      buffer.addEventListener("error", fail);
+      pump();
+    });
+
+    try {
+      socket = new WebSocket(streamWsUrl(root, file.id, wsPath));
+      socket.binaryType = "arraybuffer";
+      socket.onmessage = (event) => {
+        if (typeof event.data === "string") {
+          try {
+            const message = JSON.parse(event.data);
+            if (message?.error) fail();
+          } catch (_) {}
+          return;
+        }
+        queue.push(new Uint8Array(event.data));
+        received += event.data.byteLength;
+        pump();
+      };
+      socket.onerror = () => {
+        if (!received) fail();
+      };
+      socket.onclose = () => {
+        if (!received) fail();
+        else maybeEnd();
+      };
+    } catch (_) {
+      fail();
+    }
+
+    return cleanup;
+  }, [file.id, mode, onError, root, wsPath]);
+
+  return (
+    <div className="files-preview-player">
+      <video
+        ref={videoRef}
+        className="files-preview-media"
+        src={mode === "mse" ? undefined : src}
+        controls
+        playsInline
+        preload="metadata"
+        autoPlay
+        onError={() => {
+          if (mode !== "mse") onError();
+        }}
+      />
+    </div>
+  );
+}
+
 function FilesApp({ context }) {
   const node = NODE(context);
   const config = context?.config || {};
@@ -148,6 +349,7 @@ function FilesApp({ context }) {
   const [notice, setNotice] = useState("");
   const [toast, setToast] = useState(null);
   const [preview, setPreview] = useState(null);
+  const [capabilities, setCapabilities] = useState({ ffmpeg: false, hls: false });
   const [truncated, setTruncated] = useState(false);
   const generation = useRef(0);
   const toastTimer = useRef(null);
@@ -161,6 +363,11 @@ function FilesApp({ context }) {
     () => roots.find((item) => item.path === root)?.name || "Files",
     [roots, root],
   );
+  const modulePath = useMemo(() => {
+    const id = encodeURIComponent(context?.module?.id || "files");
+    const remote = context?.module?.remote_node;
+    return remote ? `/n/${encodeURIComponent(remote)}/m/${id}` : `/m/${id}`;
+  }, [context]);
 
   const showToast = useCallback((message, bad = false) => {
     setToast({ message, bad });
@@ -217,8 +424,15 @@ function FilesApp({ context }) {
     let alive = true;
     (async () => {
       try {
-        const status = await api("/api/roots");
+        const [status, runtime] = await Promise.all([
+          api("/api/roots"),
+          api("/api/status").catch(() => null),
+        ]);
         if (!alive) return;
+        setCapabilities({
+          ffmpeg: Boolean(runtime?.ffmpeg),
+          hls: Boolean(runtime?.hls),
+        });
         setServerRoots(status.roots || []);
         const savedRoots = await storage.get(`${ROOTS_PREFIX}${node}`).catch(() => null);
         const savedPrefs = await storage.get(`${PREFS_PREFIX}${node}`).catch(() => null);
@@ -350,7 +564,104 @@ function FilesApp({ context }) {
     }
     const kind = kindFor(file);
     const query = new URLSearchParams({ root, path: file.id });
-    if ((kind === "video" || kind === "audio" || kind === "image") && canUseMedia(context)) {
+    if (kind === "video") {
+      setPreview({ file, kind, loading: true });
+      try {
+        if (capabilities.hls && canUseMedia(context) && supportsNativeHls()) {
+          const info = await api(`/api/hls?${query}`);
+          if (!info?.playlist) {
+            throw new Error(info?.error || "Could not prepare the video stream.");
+          }
+          const prefix = await ensureMediaPrefix();
+          setPreview({
+            file,
+            kind,
+            loading: false,
+            mode: "hls",
+            mediaUrl: `${prefix}${String(info.playlist).replace(/^\/+/, "")}`,
+            duration: info.duration,
+            content_type: file.mime || "",
+            size: file.size,
+          });
+          return;
+        }
+        if (capabilities.ffmpeg && mediaSourceSupport()) {
+          setPreview({
+            file,
+            kind,
+            loading: false,
+            mode: "mse",
+            content_type: file.mime || "",
+            size: file.size,
+          });
+          return;
+        }
+        if (canUseMedia(context)) {
+          const prefix = await ensureMediaPrefix();
+          setPreview({
+            file,
+            kind,
+            loading: false,
+            mode: "direct",
+            mediaUrl: `${prefix}download?${query}`,
+            content_type: file.mime || "",
+            size: file.size,
+          });
+          return;
+        }
+        throw new Error("Streaming is not available in this view.");
+      } catch (videoError) {
+        if (capabilities.ffmpeg && mediaSourceSupport()) {
+          setPreview({
+            file,
+            kind,
+            loading: false,
+            mode: "mse",
+            content_type: file.mime || "",
+            size: file.size,
+          });
+          return;
+        }
+        setPreview({
+          file,
+          kind,
+          loading: false,
+          error: `${errorText(videoError)} Download the file to play it.`,
+        });
+      }
+      return;
+    }
+    if (kind === "audio") {
+      if (!canUseMedia(context)) {
+        setPreview({
+          file,
+          kind,
+          loading: false,
+          error: "Streaming is not available in this view. Download the file to play it.",
+        });
+        return;
+      }
+      try {
+        const prefix = await ensureMediaPrefix();
+        setPreview({
+          file,
+          kind,
+          loading: false,
+          mediaUrl: `${prefix}download?${query}`,
+          content_type: file.mime || "",
+          size: file.size,
+        });
+      } catch (audioError) {
+        setPreview({
+          file,
+          kind,
+          loading: false,
+          error: `${errorText(audioError)} Download the file to play it.`,
+        });
+      }
+      return;
+    }
+    if (kind === "image" && canUseMedia(context)) {
       try {
         const prefix = await ensureMediaPrefix();
         setPreview({
@@ -362,25 +673,9 @@ function FilesApp({ context }) {
           size: file.size,
         });
         return;
-      } catch (mediaError) {
-        if (kind !== "image") {
-          setPreview({
-            file,
-            kind,
-            loading: false,
-            error: `${errorText(mediaError)} Download the file to play it.`,
-          });
-          return;
-        }
+      } catch (_) {
+        // Fall back to the base64 preview below.
       }
-    } else if (kind === "video" || kind === "audio") {
-      setPreview({
-        file,
-        kind,
-        loading: false,
-        error: "Streaming is not available in this view. Download the file to play it.",
-      });
-      return;
     }
     setPreview({ file, kind, loading: true });
     try {
@@ -389,7 +684,20 @@ function FilesApp({ context }) {
     } catch (previewError) {
       setPreview({ file, kind, loading: false, error: errorText(previewError) });
     }
-  }, [context, ensureMediaPrefix, root, showToast]);
+  }, [capabilities, context, ensureMediaPrefix, root, showToast]);
+
+  const handleVideoError = useCallback(() => {
+    setPreview((current) => {
+      if (!current || current.kind !== "video") return current;
+      if (current.mode !== "mse" && capabilities.ffmpeg && mediaSourceSupport()) {
+        return { ...current, mode: "mse", mediaUrl: null, error: null, loading: false };
+      }
+      return {
+        ...current,
+        error: "This video could not be played in this browser. Download it to open it locally.",
+      };
+    });
+  }, [capabilities.ffmpeg]);
 
   useEffect(() => {
     if (!preview) return undefined;
@@ -528,22 +836,14 @@ function FilesApp({ context }) {
                 <div className="files-preview-message">
                   <p>{preview.error}</p>
                 </div>
-              ) : preview.kind === "video" && preview.mediaUrl ? (
-                <video
-                  className="files-preview-media"
+              ) : preview.kind === "video" && preview.mode ? (
+                <VideoPreview
+                  file={preview.file}
+                  root={root}
+                  wsPath={modulePath}
+                  mode={preview.mode}
                   src={preview.mediaUrl}
-                  controls
-                  playsInline
-                  preload="metadata"
-                  autoPlay
-                  onError={() => setPreview((current) => (
-                    current
-                      ? {
-                        ...current,
-                        error: "This video format is not playable in this browser. Download it to open it locally.",
-                      }
-                      : current
-                  ))}
+                  onError={handleVideoError}
                 />
               ) : preview.kind === "audio" && preview.mediaUrl ? (
                 <div className="files-preview-audio-wrap">

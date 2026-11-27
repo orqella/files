@@ -55,3 +55,17 @@ type = "boolean"
 label = "Download folders and multi-selection as zip"
 default = true
 help = "When off, only individual files can be downloaded."
+
+[[config.fields]]
+key = "ffmpeg_path"
+type = "text"
+label = "ffmpeg binary"
+default = ""
+help = "Optional absolute path. Leave blank to use ffmpeg from PATH."
+
+[[config.fields]]
+key = "ffprobe_path"
+type = "text"
+label = "ffprobe binary"
+default = ""
+help = "Optional absolute path. Leave blank to use ffprobe from PATH."

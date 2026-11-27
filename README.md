@@ -14,6 +14,12 @@ renames, or deletes files.
   a daemon that does not know `downloads` rejects the module at install time.
 - Python 3.9+ on the machine running the module. The sidecar is standard
   library only.
+- **ffmpeg and ffprobe on `PATH`** for transcoded HLS/MSE playback. Without
+  them, the viewer falls back to direct playback for browser-compatible files.
+  All video playback is transcoded to H.264/AAC; MKV, x265, AVI, AC3, DTS, and
+  similar inputs play through the pipeline. If the service PATH does not
+  include them, set **Settings → Modules → Files → ffmpeg binary** and
+  **ffprobe binary** to absolute paths.
 - The `backend` permission and the unsandboxed-sidecar acknowledgement. A file
   browser needs to read the user's real home and mounted volumes; the sidecar
   runs as the logged-in user, like the other first-party modules.
@@ -42,14 +48,23 @@ pending.
   images display, video and audio stream with controls, and text shows inline.
   Use the viewer's **Download** button, or long-press / right-click the file
   and choose **Download**.
-- Browser-playable video and audio stream through the daemon's
-  `media.capability` route, so seeking uses HTTP ranges and the file is not
-  buffered in memory. Codecs the browser cannot play show an error with a
-  download fallback; the module does not transcode.
+- Video is transcoded with **ffmpeg** and streamed without buffering the whole
+  file:
+  - **Safari / iOS:** a VOD HLS playlist with on-demand 4-second segments,
+    served through the daemon’s `media.capability` route. Native playback gives
+    real duration, scrubbing, and instant start.
+  - **Chrome / Firefox / Edge:** fragmented MP4 over the module WebSocket, fed
+    into Media Source Extensions.
+  - **No ffmpeg:** the original file is streamed directly when the browser can
+    play it. Otherwise the viewer shows a clear error with Download.
+- The module does not pre-transcode whole videos. HLS segments are generated
+  on demand and cached under `data/hls/` with a bounded three-hour LRU. The
+  MSE path streams as it transcodes.
+- Audio and images use the same-origin media route directly; text uses the
+  sidecar preview endpoint.
 - On an isolated module origin (the Link browser client) images and text fall
-  back to in-page previews; video/audio show a download message instead of
-  streaming. Remote machines work when both the hub and peer have the
-  node-scoped media capability.
+  back to in-page previews. Video uses the WebSocket/MSE path; remote machines
+  work when both the hub and peer have the node-scoped media capability.
 - Double-clicking a folder opens it.
 
 Root choices and the last path are stored per machine through the module

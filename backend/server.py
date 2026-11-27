@@ -14,14 +14,22 @@ the other first-party modules.
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import json
+import math
 import mimetypes
 import os
 import platform
+import re
+import shutil
+import subprocess
 import sys
+import threading
+import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, urlparse
 
@@ -43,6 +51,29 @@ MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024
 MAX_TEXT_PREVIEW_BYTES = 256 * 1024
 FOLLOW_SYMLINKS = bool(CONFIG.get("follow_symlinks", False))
 ALLOW_PROTECTED = bool(CONFIG.get("allow_protected", False))
+
+def _resolve_binary(value: object, name: str) -> Optional[str]:
+    candidate = str(value or "").strip() or shutil.which(name) or ""
+    if candidate:
+        candidate = os.path.expanduser(candidate)
+    if candidate and os.path.isfile(candidate):
+        return candidate
+    return None
+
+
+FFMPEG = _resolve_binary(CONFIG.get("ffmpeg_path"), "ffmpeg")
+FFPROBE = _resolve_binary(CONFIG.get("ffprobe_path"), "ffprobe")
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+HLS_DIR = DATA_DIR / "hls"
+HLS_SESSIONS: dict[str, dict] = {}
+HLS_LOCK = threading.Lock()
+HLS_TTL = 3 * 60 * 60
+HLS_MAX = 10
+HLS_SEGMENT_SECONDS = 4.0
+HLS_SEGMENT_SEM = threading.BoundedSemaphore(2)
+TRANSCODE_SEM = threading.BoundedSemaphore(2)
+MAX_WS_FRAME = 4 * 1024 * 1024
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 IMAGE_EXTENSIONS = {
     ".avif",
@@ -504,6 +535,231 @@ def parse_range(value: str, size: int) -> tuple[int, int, bool]:
     return start, min(end, size - 1), True
 
 
+def _hls_sid(real_path: str) -> str:
+    try:
+        stat = os.stat(real_path)
+        key = f"{real_path}|{stat.st_size}|{int(stat.st_mtime)}"
+    except OSError:
+        key = real_path
+    return hashlib.sha1(key.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _probe_duration(real_path: str) -> Optional[float]:
+    if not FFPROBE:
+        return None
+    try:
+        result = subprocess.run(
+            [
+                FFPROBE,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=nw=1:nk=1",
+                real_path,
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            timeout=12,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in result.stdout.decode("utf-8", "replace").splitlines():
+        try:
+            value = float(line.strip())
+        except ValueError:
+            continue
+        if value > 0:
+            return value
+    return None
+
+
+def _ffmpeg_stream_args(input_path: str, start: float) -> list[str]:
+    args = [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
+    if start > 0:
+        args += ["-ss", f"{start:.3f}"]
+    args += ["-i", input_path]
+    args += [
+        "-map", "0:v:0", "-map", "0:a:0?",
+        "-sn", "-dn",
+        "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+        "-pix_fmt", "yuv420p", "-profile:v", "main", "-level", "4.1",
+        "-crf", "23", "-maxrate", "8M", "-bufsize", "16M",
+        "-g", "24", "-keyint_min", "24", "-sc_threshold", "0",
+        "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "44100",
+        "-movflags", "frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset",
+        "-f", "mp4", "pipe:1",
+    ]
+    return args
+
+
+def _hls_segment_args(input_path: str, start: float, duration: float, out_path: Path) -> list[str]:
+    return [
+        FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-ss", f"{start:.3f}", "-i", input_path,
+        "-t", f"{duration:.3f}",
+        "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
+        "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+        "-pix_fmt", "yuv420p", "-profile:v", "main", "-level", "4.1",
+        "-crf", "23", "-maxrate", "8M", "-bufsize", "16M",
+        "-g", "48", "-keyint_min", "48", "-sc_threshold", "0",
+        "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "44100",
+        "-output_ts_offset", f"{start:.3f}",
+        "-muxdelay", "0", "-muxpreload", "0",
+        "-f", "mpegts", str(out_path),
+    ]
+
+
+def _vod_playlist(session: dict) -> str:
+    duration = session["duration"]
+    segment = session["segment"]
+    count = max(1, int(math.ceil(duration / segment)))
+    lines = [
+        "#EXTM3U",
+        "#EXT-X-VERSION:3",
+        f"#EXT-X-TARGETDURATION:{int(math.ceil(segment))}",
+        "#EXT-X-MEDIA-SEQUENCE:0",
+        "#EXT-X-PLAYLIST-TYPE:VOD",
+        "#EXT-X-INDEPENDENT-SEGMENTS",
+    ]
+    for index in range(count):
+        start = index * segment
+        length = min(segment, duration - start)
+        if length <= 0.001:
+            break
+        lines.append(f"#EXTINF:{length:.3f},")
+        lines.append(f"seg{index:05d}.ts")
+    lines.append("#EXT-X-ENDLIST")
+    return "\n".join(lines) + "\n"
+
+
+def _drop_hls(sid: str) -> None:
+    session = HLS_SESSIONS.pop(sid, None)
+    if session:
+        shutil.rmtree(session["dir"], ignore_errors=True)
+
+
+def _hls_cleanup() -> None:
+    now = time.time()
+    with HLS_LOCK:
+        for sid, session in list(HLS_SESSIONS.items()):
+            if now - session.get("accessed", now) > HLS_TTL:
+                _drop_hls(sid)
+        if len(HLS_SESSIONS) > HLS_MAX:
+            ordered = sorted(
+                HLS_SESSIONS.items(),
+                key=lambda item: item[1].get("accessed", 0),
+            )
+            for sid, _ in ordered[: len(HLS_SESSIONS) - HLS_MAX]:
+                _drop_hls(sid)
+
+
+def _ensure_hls(root_raw: str, virtual: str) -> dict:
+    if not FFMPEG:
+        raise ApiError(400, "ffmpeg is not available on this machine")
+    if not FFPROBE:
+        raise ApiError(400, "ffprobe is not available on this machine")
+    _, real, _ = resolve_path(root_raw, virtual)
+    if not os.path.isfile(real):
+        raise ApiError(400, "not a regular file")
+    HLS_DIR.mkdir(parents=True, exist_ok=True)
+    _hls_cleanup()
+    sid = _hls_sid(real)
+    now = time.time()
+    with HLS_LOCK:
+        session = HLS_SESSIONS.get(sid)
+        if session is None:
+            duration = _probe_duration(real)
+            if not duration:
+                raise ApiError(400, "could not read the video duration")
+            outdir = HLS_DIR / sid
+            outdir.mkdir(parents=True, exist_ok=True)
+            session = {
+                "dir": outdir,
+                "path": real,
+                "duration": duration,
+                "segment": HLS_SEGMENT_SECONDS,
+                "created": now,
+                "accessed": now,
+                "locks": {},
+            }
+            HLS_SESSIONS[sid] = session
+        session["accessed"] = now
+    return {
+        "sid": sid,
+        "playlist": f"hls/{sid}/index.m3u8",
+        "duration": session["duration"],
+        "segment": session["segment"],
+    }
+
+
+def _segment_index(name: str) -> Optional[int]:
+    match = re.fullmatch(r"seg(\d{5})\.ts", name)
+    return int(match.group(1)) if match else None
+
+
+def _generate_segment(session: dict, index: int) -> bool:
+    out = session["dir"] / f"seg{index:05d}.ts"
+    if out.is_file() and out.stat().st_size > 0:
+        return True
+    with HLS_LOCK:
+        lock = session["locks"].setdefault(index, threading.Lock())
+    with lock:
+        if out.is_file() and out.stat().st_size > 0:
+            return True
+        start = index * session["segment"]
+        if start >= session["duration"]:
+            return False
+        length = min(session["segment"], session["duration"] - start)
+        tmp = session["dir"] / f".seg{index:05d}.part"
+        with HLS_SEGMENT_SEM:
+            try:
+                proc = subprocess.run(
+                    _hls_segment_args(session["path"], start, length, tmp),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    timeout=180,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+        if proc.returncode != 0 or not tmp.is_file() or tmp.stat().st_size < 200:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            return False
+        try:
+            tmp.replace(out)
+        except OSError:
+            return False
+        return True
+
+
+def ws_accept(key: str) -> str:
+    return base64.b64encode(
+        hashlib.sha1((key + WS_GUID).encode()).digest()
+    ).decode()
+
+
+def ws_frame(opcode: int, payload: bytes) -> bytes:
+    header = bytearray([0x80 | opcode])
+    size = len(payload)
+    if size < 126:
+        header.append(size)
+    elif size < 65536:
+        header.append(126)
+        header += size.to_bytes(2, "big")
+    else:
+        header.append(127)
+        header += size.to_bytes(8, "big")
+    return bytes(header) + payload
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -528,6 +784,134 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(payload)
+
+    def send_bytes(self, status: int, content_type: str, payload: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def websocket_handshake(self, key: str) -> None:
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", ws_accept(key))
+        self.end_headers()
+        self.close_connection = True
+
+    def ws_read(self):
+        header = self.rfile.read(2)
+        if len(header) < 2:
+            return None, None
+        first, second = header[0], header[1]
+        opcode = first & 0x0F
+        masked = bool(second & 0x80)
+        length = second & 0x7F
+        if length == 126:
+            length = int.from_bytes(self.rfile.read(2), "big")
+        elif length == 127:
+            length = int.from_bytes(self.rfile.read(8), "big")
+        if length > MAX_WS_FRAME:
+            raise ValueError("websocket frame too large")
+        mask = self.rfile.read(4) if masked else b""
+        data = self.rfile.read(length)
+        if masked and len(mask) == 4:
+            data = bytes(byte ^ mask[index % 4] for index, byte in enumerate(data))
+        return opcode, data
+
+    def handle_stream_ws(self, parsed) -> None:
+        key = self.headers.get("Sec-WebSocket-Key")
+        if not key:
+            return self.send_json(400, {"error": "websocket handshake required"})
+        self.websocket_handshake(key)
+        query = parse_qs(parsed.query)
+        stop = threading.Event()
+        write_lock = threading.Lock()
+        process = None
+
+        def send(opcode: int, payload: bytes) -> None:
+            with write_lock:
+                self.wfile.write(ws_frame(opcode, payload))
+                self.wfile.flush()
+
+        def fail(message: str) -> None:
+            try:
+                send(0x1, json.dumps({"error": message}).encode())
+                send(0x8, b"")
+            except OSError:
+                pass
+            stop.set()
+
+        def reader() -> None:
+            try:
+                while not stop.is_set():
+                    opcode, data = self.ws_read()
+                    if opcode is None or opcode == 0x8:
+                        break
+                    if opcode == 0x9:
+                        send(0xA, data)
+            except (OSError, ValueError):
+                pass
+            finally:
+                stop.set()
+                if process is not None and process.poll() is None:
+                    try:
+                        process.kill()
+                    except OSError:
+                        pass
+
+        if not FFMPEG:
+            return fail("ffmpeg is not available on this machine")
+        root = (query.get("root") or [""])[0]
+        virtual = (query.get("path") or [""])[0]
+        try:
+            _, real, _ = resolve_path(root, virtual)
+        except ApiError as error:
+            return fail(error.message)
+        if not os.path.isfile(real):
+            return fail("not a regular file")
+        try:
+            start = max(0.0, float((query.get("start") or ["0"])[0] or 0))
+        except ValueError:
+            start = 0.0
+        if not TRANSCODE_SEM.acquire(blocking=False):
+            return fail("too many active video streams")
+        try:
+            process = subprocess.Popen(
+                _ffmpeg_stream_args(os.path.realpath(real), start),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+            )
+            threading.Thread(target=reader, daemon=True).start()
+            assert process.stdout is not None
+            sent = 0
+            while not stop.is_set():
+                chunk = process.stdout.read(64 * 1024)
+                if not chunk:
+                    break
+                send(0x2, chunk)
+                sent += len(chunk)
+            process.wait()
+            if sent == 0 and not stop.is_set():
+                fail("ffmpeg produced no video data")
+        except (OSError, BrokenPipeError):
+            pass
+        finally:
+            stop.set()
+            if process is not None and process.poll() is None:
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+            TRANSCODE_SEM.release()
+            try:
+                send(0x8, b"")
+            except OSError:
+                pass
 
     def do_HEAD(self) -> None:
         if not self.authorized():
@@ -563,6 +947,8 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
         try:
+            if parsed.path == "/ws/stream":
+                return self.handle_stream_ws(parsed)
             if parsed.path == "/health":
                 return self.send_json(200, {"ok": True})
             if parsed.path == "/api/status":
@@ -578,6 +964,12 @@ class Handler(BaseHTTPRequestHandler):
                 root = (query.get("root") or [""])[0]
                 virtual = (query.get("path") or [""])[0]
                 return self.send_json(200, preview_payload(root, virtual))
+            if parsed.path == "/api/hls":
+                root = (query.get("root") or [""])[0]
+                virtual = (query.get("path") or [""])[0]
+                return self.send_json(200, _ensure_hls(root, virtual))
+            if parsed.path.startswith("/hls/"):
+                return self.serve_hls(parsed.path)
             if parsed.path == "/download":
                 return self.download(parsed)
             return self.send_json(404, {"error": "not found"})
@@ -585,6 +977,33 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(error.status, {"error": error.message})
         except Exception as error:  # noqa: BLE001 - API boundary
             return self.send_json(500, {"error": str(error)})
+
+    def serve_hls(self, path: str) -> None:
+        match = re.fullmatch(r"/hls/([a-f0-9]{16})/(index\.m3u8|seg(\d{5})\.ts)", path)
+        if not match:
+            return self.send_json(404, {"error": "not found"})
+        sid = match.group(1)
+        name = match.group(2)
+        with HLS_LOCK:
+            session = HLS_SESSIONS.get(sid)
+            if session:
+                session["accessed"] = time.time()
+        if not session:
+            return self.send_json(404, {"error": "stream session expired"})
+        if name == "index.m3u8":
+            return self.send_bytes(
+                200,
+                "application/vnd.apple.mpegurl",
+                _vod_playlist(session).encode("utf-8"),
+            )
+        index = int(match.group(3))
+        if not _generate_segment(session, index):
+            return self.send_json(404, {"error": "segment not available"})
+        try:
+            data = (session["dir"] / name).read_bytes()
+        except OSError:
+            return self.send_json(404, {"error": "segment not available"})
+        return self.send_bytes(200, "video/mp2t", data)
 
     def download(self, parsed, head: bool = False) -> None:
         query = parse_qs(parsed.query)
@@ -708,6 +1127,9 @@ def status_payload() -> dict:
         "read_only": True,
         "follow_symlinks": FOLLOW_SYMLINKS,
         "allow_protected": ALLOW_PROTECTED,
+        "ffmpeg": bool(FFMPEG),
+        "ffprobe": bool(FFPROBE),
+        "hls": bool(FFMPEG and FFPROBE),
         "roots": standard_roots(),
     }
 
@@ -720,6 +1142,10 @@ def main() -> None:
     if not TOKEN:
         print("ORQELLA_MODULE_TOKEN is not set", file=sys.stderr)
         raise SystemExit(2)
+    HLS_DIR.mkdir(parents=True, exist_ok=True)
+    if HLS_DIR.is_dir():
+        for child in HLS_DIR.iterdir():
+            shutil.rmtree(child, ignore_errors=True)
     server = ThreadingHTTPServer(("127.0.0.1", int(port_text)), Handler)
     server.daemon_threads = True
     print(f"files sidecar listening on 127.0.0.1:{port_text}", file=sys.stderr, flush=True)

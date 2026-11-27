@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -94,6 +96,53 @@ class FilesServerTests(unittest.TestCase):
         self.assertEqual(result["kind"], "image")
         self.assertEqual(result["content_type"], "image/png")
         self.assertTrue(result["data"])
+
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"),
+        "ffmpeg and ffprobe are not installed",
+    )
+    def test_hls_playlist_and_on_demand_segment(self):
+        video = self.home / "clip.mp4"
+        subprocess.run(
+            [
+                shutil.which("ffmpeg"),
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=160x120:rate=10",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440",
+                "-t",
+                "1",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-y",
+                str(video),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.server.HLS_DIR = Path(self.temp.name) / "hls"
+        self.server.HLS_SESSIONS.clear()
+        info = self.server._ensure_hls(str(self.home), "/clip.mp4")
+        self.assertTrue(info["playlist"].endswith("/index.m3u8"))
+        session = self.server.HLS_SESSIONS[info["sid"]]
+        playlist = self.server._vod_playlist(session)
+        self.assertIn("#EXTM3U", playlist)
+        self.assertIn("seg00000.ts", playlist)
+        self.assertTrue(self.server._generate_segment(session, 0))
+        segment = session["dir"] / "seg00000.ts"
+        self.assertGreater(segment.stat().st_size, 200)
 
 
 if __name__ == "__main__":

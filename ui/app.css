@@ -211,6 +211,14 @@ body {
   background: #000;
 }
 
+.files-preview-player {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  background: #000;
+}
+
 .files-preview-audio-wrap {
   display: flex;
   flex-direction: column;
