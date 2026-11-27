@@ -179,6 +179,37 @@ function streamWsUrl(root, path, wsPath) {
   return `${scheme}://${location.host}${wsPath}/ws/stream?${query}`;
 }
 
+let nativeFullscreenSequence = 0;
+
+function requestNativeDesktopFullscreen(enabled) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const id = `fullscreen-${Date.now()}-${++nativeFullscreenSequence}`;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("message", onMessage);
+      clearTimeout(timer);
+      resolve(Boolean(ok));
+    };
+    const onMessage = (event) => {
+      if (event.data?.type !== "orqella:native-fullscreen-result" || event.data.id !== id) return;
+      finish(event.data.ok);
+    };
+    const timer = setTimeout(() => finish(false), 2000);
+    window.addEventListener("message", onMessage);
+    try {
+      window.parent.postMessage({
+        type: "orqella:native-fullscreen",
+        id,
+        enabled: Boolean(enabled),
+      }, "*");
+    } catch (_) {
+      finish(false);
+    }
+  });
+}
+
 function VideoPreview({ file, root, wsPath, mode, src, onError }) {
   const videoRef = useRef(null);
 
@@ -680,19 +711,24 @@ function FilesApp({ context }) {
     });
   }, [prepareDirect, prepareHls, videoModes]);
 
+  const requestFullscreenHost = useCallback(async (enabled) => {
+    try {
+      const result = await window.orqella.call("shell.fullscreen", { enabled });
+      if (result?.ok) return true;
+    } catch (_) {
+      // Older shells do not have the host method; try the desktop shim.
+    }
+    return requestNativeDesktopFullscreen(enabled);
+  }, []);
+
   const togglePreviewFullscreen = useCallback(async () => {
     const stage = stageRef.current;
     const video = stage?.querySelector("video");
     if (isDesktop) {
-      try {
-        const next = !shellFullscreen;
-        const result = await window.orqella.call("shell.fullscreen", { enabled: next });
-        if (result?.ok) {
-          setShellFullscreen(next);
-          return;
-        }
-      } catch (_) {
-        // Fall back to element fullscreen below.
+      const next = !shellFullscreen;
+      if (await requestFullscreenHost(next)) {
+        setShellFullscreen(next);
+        return;
       }
     }
     try {
@@ -721,13 +757,13 @@ function FilesApp({ context }) {
       } catch (_) {}
       showToast("Fullscreen is not available in this shell.", true);
     }
-  }, [isDesktop, shellFullscreen, showToast]);
+  }, [isDesktop, requestFullscreenHost, shellFullscreen, showToast]);
 
   useEffect(() => {
     if (preview || !shellFullscreen) return;
     setShellFullscreen(false);
-    window.orqella.call("shell.fullscreen", { enabled: false }).catch(() => {});
-  }, [preview, shellFullscreen]);
+    requestFullscreenHost(false).catch(() => {});
+  }, [preview, requestFullscreenHost, shellFullscreen]);
 
   const openPreview = useCallback(async (file) => {
     if (!file || file.isDir) return;
