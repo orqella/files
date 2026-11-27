@@ -46,6 +46,8 @@ pending.
   enabled.
 - Tapping a file on mobile or double-clicking it on desktop opens the viewer:
   images display, video and audio stream with controls, and text shows inline.
+  Files with unknown extensions or MIME types are probed as text; only files
+  whose bytes look binary show the “no inline preview” message.
   Use the viewer's **Download** button, or long-press / right-click the file
   and choose **Download**.
 - Video is transcoded with **ffmpeg** and streamed without buffering the whole
@@ -53,9 +55,11 @@ pending.
   - **Safari / iOS:** a VOD HLS playlist with on-demand 4-second segments,
     served through the daemon’s `media.capability` route. Native playback gives
     real duration, scrubbing, and instant start.
-  - **Chrome / Firefox / Edge / desktop app:** fragmented MP4 over the module
-    WebSocket, fed into Media Source Extensions. This starts playback in about a
-    second instead of waiting for a large direct file to load.
+  - **Chrome / Firefox / Edge:** fragmented MP4 over the module WebSocket,
+    fed into Media Source Extensions.
+  - **Desktop app:** WebKitGTK rejects MediaSource blob URLs in the desktop
+    gateway's opaque sandboxed module frame, so the viewer skips MSE and
+    streams the original file directly with range requests.
   - **No ffmpeg:** the original file is streamed directly when the browser can
     play it. Otherwise the viewer shows a clear error with Download.
 - The module does not pre-transcode whole videos. HLS segments are generated

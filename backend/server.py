@@ -105,56 +105,56 @@ IMAGE_MIME_BY_EXTENSION = {
     ".tiff": "image/tiff",
     ".webp": "image/webp",
 }
-TEXT_EXTENSIONS = {
-    ".bash",
-    ".c",
-    ".cfg",
-    ".cjs",
-    ".conf",
-    ".cpp",
-    ".css",
-    ".csv",
-    ".env",
-    ".fish",
-    ".go",
-    ".graphql",
-    ".h",
-    ".hpp",
-    ".html",
-    ".ini",
-    ".java",
-    ".js",
-    ".json",
-    ".jsonc",
-    ".jsx",
-    ".kt",
-    ".log",
-    ".lua",
-    ".mjs",
-    ".md",
-    ".markdown",
-    ".php",
-    ".pl",
-    ".proto",
-    ".py",
-    ".r",
-    ".rb",
-    ".rs",
-    ".sh",
-    ".sql",
-    ".svelte",
-    ".swift",
-    ".toml",
-    ".ts",
-    ".tsv",
-    ".tsx",
-    ".txt",
-    ".vue",
-    ".xml",
-    ".yaml",
-    ".yml",
-    ".zsh",
-}
+TEXT_SAMPLE_BYTES = 8 * 1024
+BINARY_SIGNATURES = (
+    b"\x7fELF",
+    b"PK\x03\x04",
+    b"PK\x05\x06",
+    b"PK\x07\x08",
+    b"%PDF-",
+    b"\x89PNG\r\n\x1a\n",
+    b"GIF87a",
+    b"GIF89a",
+    b"\xff\xd8\xff",
+    b"\x1f\x8b",
+    b"BZh",
+    b"7z\xbc\xaf\x27\x1c",
+    b"Rar!\x1a\x07",
+    b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+    b"SQLite format 3\x00",
+    b"OggS",
+    b"fLaC",
+    b"ID3",
+)
+
+
+def looks_binary(raw: bytes) -> bool:
+    if not raw:
+        return False
+    # UTF-16 text legitimately contains NUL bytes.
+    if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
+        return False
+    if any(raw.startswith(signature) for signature in BINARY_SIGNATURES):
+        return True
+    if raw[4:8] == b"ftyp":
+        return True
+    if b"\x00" in raw:
+        return True
+    sample = raw[:TEXT_SAMPLE_BYTES]
+    control = sum(
+        1
+        for byte in sample
+        if (byte < 0x20 and byte not in (0x09, 0x0A, 0x0C, 0x0D)) or byte == 0x7F
+    )
+    return control / len(sample) > 0.05
+
+
+def decode_text(raw: bytes) -> str:
+    if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
+        return raw.decode("utf-16", "replace")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    return raw.decode("utf-8", "replace")
 
 
 def fallback_home() -> str:
@@ -470,41 +470,25 @@ def preview_payload(root_raw: str, virtual: str) -> dict:
             "size": size,
             "data": base64.b64encode(data).decode("ascii"),
         }
-    is_text = (
-        guessed.startswith("text/")
-        or guessed
-        in (
-            "application/json",
-            "application/ld+json",
-            "application/xml",
-            "application/javascript",
-            "application/x-javascript",
-            "application/x-yaml",
-            "application/toml",
-        )
-        or extension in TEXT_EXTENSIONS
-    )
-    if is_text:
-        content_type = guessed if guessed != "application/octet-stream" else "text/plain"
-        with open(real, "rb") as handle:
-            raw = handle.read(MAX_TEXT_PREVIEW_BYTES + 1)
-        truncated = len(raw) > MAX_TEXT_PREVIEW_BYTES
-        raw = raw[:MAX_TEXT_PREVIEW_BYTES]
-        if b"\x00" in raw[:4096]:
-            return {
-                "kind": "none",
-                "content_type": content_type,
-                "size": size,
-                "reason": "binary",
-            }
+    with open(real, "rb") as handle:
+        raw = handle.read(MAX_TEXT_PREVIEW_BYTES + 1)
+    truncated = len(raw) > MAX_TEXT_PREVIEW_BYTES
+    raw = raw[:MAX_TEXT_PREVIEW_BYTES]
+    if looks_binary(raw):
         return {
-            "kind": "text",
-            "content_type": content_type,
+            "kind": "none",
+            "content_type": guessed,
             "size": size,
-            "text": raw.decode("utf-8", "replace"),
-            "truncated": truncated,
+            "reason": "binary",
         }
-    return {"kind": "none", "content_type": guessed, "size": size}
+    content_type = guessed if guessed.startswith("text/") else "text/plain"
+    return {
+        "kind": "text",
+        "content_type": content_type,
+        "size": size,
+        "text": decode_text(raw),
+        "truncated": truncated,
+    }
 
 
 def parse_range(value: str, size: int) -> tuple[int, int, bool]:

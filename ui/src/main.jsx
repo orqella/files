@@ -1092,6 +1092,10 @@ function FilesApp({ context }) {
                 />
               ) : preview.kind === "text" ? (
                 <pre>{preview.text}</pre>
+              ) : preview.reason === "binary" ? (
+                <div className="files-preview-message">
+                  <p>This file contains binary data, so it can't be previewed as text. Download it to open it locally.</p>
+                </div>
               ) : preview.reason === "too_large" ? (
                 <div className="files-preview-message">
                   <p>This file is too large to preview inline. Download it to open it locally.</p>

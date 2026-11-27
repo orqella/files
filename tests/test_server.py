@@ -97,6 +97,48 @@ class FilesServerTests(unittest.TestCase):
         self.assertEqual(result["content_type"], "image/png")
         self.assertTrue(result["data"])
 
+    def test_previews_unknown_files_as_text_and_rejects_binary(self):
+        (self.home / "NOTES").write_text("no extension, still text\n")
+        text = self.server.preview_payload(str(self.home), "/NOTES")
+        self.assertEqual(text["kind"], "text")
+        self.assertEqual(text["text"], "no extension, still text\n")
+        self.assertEqual(text["content_type"], "text/plain")
+
+        (self.home / "empty-file").write_text("")
+        empty = self.server.preview_payload(str(self.home), "/empty-file")
+        self.assertEqual(empty["kind"], "text")
+        self.assertEqual(empty["text"], "")
+
+        (self.home / "utf16.txt").write_bytes("hello".encode("utf-16"))
+        utf16 = self.server.preview_payload(str(self.home), "/utf16.txt")
+        self.assertEqual(utf16["kind"], "text")
+        self.assertEqual(utf16["text"], "hello")
+
+        (self.home / "blob.bin").write_bytes(b"hello\x00world")
+        binary = self.server.preview_payload(str(self.home), "/blob.bin")
+        self.assertEqual(binary["kind"], "none")
+        self.assertEqual(binary["reason"], "binary")
+
+        (self.home / "actually-text.bin").write_text("plain text in a .bin\n")
+        text_bin = self.server.preview_payload(str(self.home), "/actually-text.bin")
+        self.assertEqual(text_bin["kind"], "text")
+        self.assertEqual(text_bin["text"], "plain text in a .bin\n")
+
+        (self.home / "fake.txt").write_bytes(b"\x00\x01\x02")
+        fake_text = self.server.preview_payload(str(self.home), "/fake.txt")
+        self.assertEqual(fake_text["kind"], "none")
+        self.assertEqual(fake_text["reason"], "binary")
+
+        (self.home / "document.pdf").write_bytes(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
+        pdf = self.server.preview_payload(str(self.home), "/document.pdf")
+        self.assertEqual(pdf["kind"], "none")
+        self.assertEqual(pdf["reason"], "binary")
+
+        (self.home / "control.dat").write_bytes(b"text\x01\x02\x03\x04")
+        control = self.server.preview_payload(str(self.home), "/control.dat")
+        self.assertEqual(control["kind"], "none")
+        self.assertEqual(control["reason"], "binary")
+
     @unittest.skipUnless(
         shutil.which("ffmpeg") and shutil.which("ffprobe"),
         "ffmpeg and ffprobe are not installed",
