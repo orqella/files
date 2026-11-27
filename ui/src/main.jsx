@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ChonkyActions, FullFileBrowser } from "chonky2";
+import { isMarkdownFile, renderMarkdown } from "./markdown.js";
 
 const NODE = (context) => context?.node?.id || "local";
 const PREFS_PREFIX = "files.prefs.";
@@ -221,6 +222,11 @@ function requestNativeDesktopFullscreen(enabled) {
       finish(false);
     }
   });
+}
+
+function MarkdownPreview({ text }) {
+  const html = useMemo(() => renderMarkdown(text), [text]);
+  return <div className="files-markdown" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 function VideoPreview({ file, root, wsPath, mode, src, onError }) {
@@ -1091,7 +1097,11 @@ function FilesApp({ context }) {
                   ))}
                 />
               ) : preview.kind === "text" ? (
-                <pre>{preview.text}</pre>
+                isMarkdownFile(preview.file) ? (
+                  <MarkdownPreview text={preview.text} />
+                ) : (
+                  <pre>{preview.text}</pre>
+                )
               ) : preview.reason === "binary" ? (
                 <div className="files-preview-message">
                   <p>This file contains binary data, so it can't be previewed as text. Download it to open it locally.</p>

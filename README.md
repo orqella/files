@@ -46,8 +46,10 @@ pending.
   enabled.
 - Tapping a file on mobile or double-clicking it on desktop opens the viewer:
   images display, video and audio stream with controls, and text shows inline.
-  Files with unknown extensions or MIME types are probed as text; only files
-  whose bytes look binary show the “no inline preview” message.
+  Markdown files render headings, lists, quotes, code blocks, and links with
+  the same sanitized inline renderer used elsewhere in Orqella. Files with
+  unknown extensions or MIME types are probed as text; only files whose bytes
+  look binary show the “no inline preview” message.
   Use the viewer's **Download** button, or long-press / right-click the file
   and choose **Download**.
 - Video is transcoded with **ffmpeg** and streamed without buffering the whole

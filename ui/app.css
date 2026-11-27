@@ -315,7 +315,7 @@ body {
   width: min(540px, 100%);
 }
 
-.files-preview-body pre {
+.files-preview-body > pre {
   box-sizing: border-box;
   align-self: stretch;
   width: 100%;
@@ -330,6 +330,100 @@ body {
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;
+}
+
+.files-markdown {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 56px 28px 28px;
+  overflow: auto;
+  color: var(--ink);
+  background: var(--panel);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.files-markdown > :first-child {
+  margin-top: 0;
+}
+
+.files-markdown h1,
+.files-markdown h2,
+.files-markdown h3,
+.files-markdown h4,
+.files-markdown h5,
+.files-markdown h6 {
+  margin: 1.15em 0 0.45em;
+  color: var(--ink);
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.files-markdown h1 { font-size: 1.8em; }
+.files-markdown h2 { font-size: 1.45em; }
+.files-markdown h3 { font-size: 1.2em; }
+.files-markdown h4 { font-size: 1.05em; }
+
+.files-markdown p {
+  margin: 0 0 0.85em;
+}
+
+.files-markdown ul,
+.files-markdown ol {
+  margin: 0.4em 0 0.95em;
+  padding-left: 1.5em;
+}
+
+.files-markdown li {
+  margin: 0.18em 0;
+}
+
+.files-markdown code {
+  padding: 0.12em 0.35em;
+  border-radius: 4px;
+  background: var(--bg-soft);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+
+.files-markdown .md-code {
+  margin: 0.8em 0;
+  padding: 12px 14px;
+  max-height: 520px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-soft);
+}
+
+.files-markdown .md-code code {
+  padding: 0;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.files-markdown a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.files-markdown blockquote {
+  margin: 0.8em 0;
+  padding: 0.1em 0 0.1em 14px;
+  border-left: 3px solid var(--line-strong);
+  color: var(--muted);
+}
+
+.files-markdown hr {
+  height: 0;
+  margin: 1.2em 0;
+  border: 0;
+  border-top: 1px solid var(--line);
 }
 
 .files-preview-message {
@@ -437,7 +531,11 @@ body {
     border-radius: 0;
   }
 
-  .files-preview-body pre {
+  .files-preview-body > pre {
+    padding: 56px 16px 20px;
+  }
+
+  .files-markdown {
     padding: 56px 16px 20px;
   }
 }
