@@ -386,6 +386,8 @@ function FilesApp({ context }) {
   const config = context?.config || {};
   const darkMode = context?.theme === "dark";
   const client = context?.client || "browser";
+  const isDesktop = client === "desktop"
+    || /WebKitGTK|Tauri/i.test(typeof navigator !== "undefined" ? navigator.userAgent || "" : "");
   const [serverRoots, setServerRoots] = useState([]);
   const [customRoots, setCustomRoots] = useState([]);
   const [root, setRoot] = useState("");
@@ -397,12 +399,15 @@ function FilesApp({ context }) {
   const [notice, setNotice] = useState("");
   const [toast, setToast] = useState(null);
   const [preview, setPreview] = useState(null);
+  const [shellFullscreen, setShellFullscreen] = useState(false);
   const [capabilities, setCapabilities] = useState({ ffmpeg: false, hls: false });
   const [truncated, setTruncated] = useState(false);
   const generation = useRef(0);
   const toastTimer = useRef(null);
   const mediaPrefix = useRef("");
   const mediaPrefixPromise = useRef(null);
+  const previewRef = useRef(null);
+  const stageRef = useRef(null);
   const roots = useMemo(
     () => mergeRoots(serverRoots, customRoots),
     [serverRoots, customRoots],
@@ -416,6 +421,10 @@ function FilesApp({ context }) {
     const remote = context?.module?.remote_node;
     return remote ? `/n/${encodeURIComponent(remote)}/m/${id}` : `/m/${id}`;
   }, [context]);
+
+  useEffect(() => {
+    previewRef.current = preview;
+  }, [preview]);
 
   const showToast = useCallback((message, bad = false) => {
     setToast({ message, bad });
@@ -604,6 +613,122 @@ function FilesApp({ context }) {
     }
   }, [context]);
 
+  const prepareHls = useCallback(async (file, query) => {
+    const info = await api(`/api/hls?${query}`);
+    if (!info?.playlist) {
+      throw new Error(info?.error || "Could not prepare the video stream.");
+    }
+    const prefix = await ensureMediaPrefix();
+    return {
+      mode: "hls",
+      mediaUrl: `${prefix}${String(info.playlist).replace(/^\/+/, "")}`,
+      duration: info.duration,
+    };
+  }, [ensureMediaPrefix]);
+
+  const prepareDirect = useCallback(async (file, query) => {
+    const prefix = await ensureMediaPrefix();
+    return {
+      mode: "direct",
+      mediaUrl: `${prefix}download?${query}`,
+    };
+  }, [ensureMediaPrefix]);
+
+  const videoModes = useMemo(() => {
+    const modes = [];
+    if (isDesktop) {
+      if (capabilities.ffmpeg && mediaSourceSupport()) modes.push("mse");
+      if (capabilities.hls && canUseMedia(context) && supportsNativeHls()) modes.push("hls");
+      if (canUseMedia(context)) modes.push("direct");
+    } else {
+      if (capabilities.hls && canUseMedia(context) && supportsNativeHls()) modes.push("hls");
+      if (capabilities.ffmpeg && mediaSourceSupport()) modes.push("mse");
+      if (canUseMedia(context)) modes.push("direct");
+    }
+    return modes;
+  }, [capabilities, context, isDesktop]);
+
+  const startVideo = useCallback(async (file, query, tried = []) => {
+    const base = {
+      file,
+      kind: "video",
+      loading: false,
+      content_type: file.mime || "",
+      size: file.size,
+    };
+    const attempted = new Set(tried);
+    for (const mode of videoModes) {
+      if (attempted.has(mode)) continue;
+      try {
+        if (mode === "mse") {
+          setPreview({ ...base, mode, tried: [...attempted, mode] });
+          return;
+        }
+        const prepared = mode === "hls"
+          ? await prepareHls(file, query)
+          : await prepareDirect(file, query);
+        setPreview({ ...base, ...prepared, tried: [...attempted, mode] });
+        return;
+      } catch (_) {
+        attempted.add(mode);
+      }
+    }
+    setPreview({
+      ...base,
+      tried: [...attempted],
+      error: "This video could not be played in this browser. Download it to open it locally.",
+    });
+  }, [prepareDirect, prepareHls, videoModes]);
+
+  const togglePreviewFullscreen = useCallback(async () => {
+    const stage = stageRef.current;
+    const video = stage?.querySelector("video");
+    if (isDesktop) {
+      try {
+        const next = !shellFullscreen;
+        const result = await window.orqella.call("shell.fullscreen", { enabled: next });
+        if (result?.ok) {
+          setShellFullscreen(next);
+          return;
+        }
+      } catch (_) {
+        // Fall back to element fullscreen below.
+      }
+    }
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return;
+      }
+      const target = video || stage;
+      if (!target) return;
+      const request = target.requestFullscreen || target.webkitRequestFullscreen;
+      if (typeof request === "function") {
+        await request.call(target);
+        return;
+      }
+      if (typeof video?.webkitEnterFullscreen === "function") {
+        video.webkitEnterFullscreen();
+        return;
+      }
+      showToast("Fullscreen is not available in this shell.", true);
+    } catch (_) {
+      try {
+        if (typeof video?.webkitEnterFullscreen === "function") {
+          video.webkitEnterFullscreen();
+          return;
+        }
+      } catch (_) {}
+      showToast("Fullscreen is not available in this shell.", true);
+    }
+  }, [isDesktop, shellFullscreen, showToast]);
+
+  useEffect(() => {
+    if (preview || !shellFullscreen) return;
+    setShellFullscreen(false);
+    window.orqella.call("shell.fullscreen", { enabled: false }).catch(() => {});
+  }, [preview, shellFullscreen]);
+
   const openPreview = useCallback(async (file) => {
     if (!file || file.isDir) return;
     if (file.kind === "symlink" || file.kind === "other") {
@@ -614,86 +739,7 @@ function FilesApp({ context }) {
     const query = new URLSearchParams({ root, path: file.id });
     if (kind === "video") {
       setPreview({ file, kind, loading: true });
-      try {
-        if (client === "desktop" && canUseMedia(context)) {
-          try {
-            const prefix = await ensureMediaPrefix();
-            setPreview({
-              file,
-              kind,
-              loading: false,
-              mode: "direct",
-              mediaUrl: `${prefix}download?${query}`,
-              content_type: file.mime || "",
-              size: file.size,
-            });
-            return;
-          } catch (_) {
-            // Fall through to HLS/MSE.
-          }
-        }
-        if (capabilities.hls && canUseMedia(context) && supportsNativeHls()) {
-          const info = await api(`/api/hls?${query}`);
-          if (!info?.playlist) {
-            throw new Error(info?.error || "Could not prepare the video stream.");
-          }
-          const prefix = await ensureMediaPrefix();
-          setPreview({
-            file,
-            kind,
-            loading: false,
-            mode: "hls",
-            mediaUrl: `${prefix}${String(info.playlist).replace(/^\/+/, "")}`,
-            duration: info.duration,
-            content_type: file.mime || "",
-            size: file.size,
-          });
-          return;
-        }
-        if (capabilities.ffmpeg && mediaSourceSupport()) {
-          setPreview({
-            file,
-            kind,
-            loading: false,
-            mode: "mse",
-            content_type: file.mime || "",
-            size: file.size,
-          });
-          return;
-        }
-        if (canUseMedia(context)) {
-          const prefix = await ensureMediaPrefix();
-          setPreview({
-            file,
-            kind,
-            loading: false,
-            mode: "direct",
-            mediaUrl: `${prefix}download?${query}`,
-            content_type: file.mime || "",
-            size: file.size,
-          });
-          return;
-        }
-        throw new Error("Streaming is not available in this view.");
-      } catch (videoError) {
-        if (capabilities.ffmpeg && mediaSourceSupport()) {
-          setPreview({
-            file,
-            kind,
-            loading: false,
-            mode: "mse",
-            content_type: file.mime || "",
-            size: file.size,
-          });
-          return;
-        }
-        setPreview({
-          file,
-          kind,
-          loading: false,
-          error: `${errorText(videoError)} Download the file to play it.`,
-        });
-      }
+      await startVideo(file, query, []);
       return;
     }
     if (kind === "audio") {
@@ -749,20 +795,14 @@ function FilesApp({ context }) {
     } catch (previewError) {
       setPreview({ file, kind, loading: false, error: errorText(previewError) });
     }
-  }, [capabilities, client, context, ensureMediaPrefix, root, showToast]);
+  }, [ensureMediaPrefix, root, showToast, startVideo]);
 
   const handleVideoError = useCallback(() => {
-    setPreview((current) => {
-      if (!current || current.kind !== "video") return current;
-      if (current.mode !== "mse" && capabilities.ffmpeg && mediaSourceSupport()) {
-        return { ...current, mode: "mse", mediaUrl: null, error: null, loading: false };
-      }
-      return {
-        ...current,
-        error: "This video could not be played in this browser. Download it to open it locally.",
-      };
-    });
-  }, [capabilities.ffmpeg]);
+    const current = previewRef.current;
+    if (!current || current.kind !== "video") return;
+    const query = new URLSearchParams({ root, path: current.file.id });
+    startVideo(current.file, query, current.tried || [current.mode]);
+  }, [root, startVideo]);
 
   useEffect(() => {
     if (!preview) return undefined;
@@ -870,12 +910,29 @@ function FilesApp({ context }) {
           }}
         >
           <section
+            ref={stageRef}
             className="files-preview"
             role="dialog"
             aria-modal="true"
             aria-label={`Preview ${preview.file.name}`}
           >
             <div className="files-preview-controls">
+              {preview.kind === "video" ? (
+                <button
+                  type="button"
+                  className="files-preview-control"
+                  aria-label="Fullscreen"
+                  title="Fullscreen"
+                  onClick={togglePreviewFullscreen}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M8 3H3v5" />
+                    <path d="M16 3h5v5" />
+                    <path d="M8 21H3v-5" />
+                    <path d="M16 21h5v-5" />
+                  </svg>
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="files-preview-control"
