@@ -212,6 +212,13 @@ function requestNativeDesktopFullscreen(enabled) {
 
 function VideoPreview({ file, root, wsPath, mode, src, onError }) {
   const videoRef = useRef(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    setReady(false);
+    const timer = setTimeout(() => setReady(true), 12000);
+    return () => clearTimeout(timer);
+  }, [file.id, mode]);
 
   useEffect(() => {
     if (mode !== "mse") return undefined;
@@ -315,7 +322,7 @@ function VideoPreview({ file, root, wsPath, mode, src, onError }) {
         pump();
         if (!started && buffer && buffer.buffered.length) {
           const end = buffer.buffered.end(buffer.buffered.length - 1);
-          if (end > 0.4) {
+          if (end > 0.15) {
             started = true;
             if (watchdog) {
               clearTimeout(watchdog);
@@ -404,10 +411,19 @@ function VideoPreview({ file, root, wsPath, mode, src, onError }) {
         playsInline
         preload="metadata"
         autoPlay
+        onCanPlay={() => setReady(true)}
+        onPlaying={() => setReady(true)}
         onError={() => {
+          setReady(true);
           if (mode !== "mse") onError();
         }}
       />
+      {!ready ? (
+        <div className="files-preview-loading" role="status" aria-live="polite">
+          <span className="files-preview-spinner" aria-hidden="true" />
+          <span>Loading video…</span>
+        </div>
+      ) : null}
     </div>
   );
 }
