@@ -43,7 +43,10 @@ pending.
   `allow_protected` is enabled in the module settings.
 - **Download** on a single file saves it with native browser progress.
   A folder or multi-selection downloads as a zip when archive downloads are
-  enabled.
+  enabled. In the Orqella mobile apps the prepared URL goes to the native
+  downloader: Android saves under `Downloads/Orqella` with a system progress
+  notification, and iOS opens the system share sheet so the file can be saved
+  to Files or opened in another app.
 - Tapping a file on mobile or double-clicking it on desktop opens the viewer:
   images display, video and audio stream with controls, and text shows inline.
   Markdown files render CommonMark/GFM — headings, lists, tables, task
