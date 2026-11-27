@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ChonkyActions, FullFileBrowser } from "chonky2";
+import { ChonkyActions, ChonkyIconName, FullFileBrowser, defineFileAction } from "chonky2";
 import { isMarkdownFile, MarkdownPreview } from "./markdown.js";
+import { fileSystemPath } from "./paths.js";
+
+const CopyPathAction = defineFileAction({
+  id: "files.copy-path",
+  requiresSelection: true,
+  button: {
+    name: "Copy path",
+    contextMenu: true,
+    icon: ChonkyIconName.copy,
+    tooltip: "Copy path",
+  },
+});
 
 const NODE = (context) => context?.node?.id || "local";
 const PREFS_PREFIX = "files.prefs.";
@@ -191,6 +203,33 @@ function streamWsUrl(root, path, wsPath) {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
   const query = new URLSearchParams({ root, path });
   return `${scheme}://${location.host}${wsPath}/ws/stream?${query}`;
+}
+
+async function copyText(value) {
+  const text = String(value ?? "");
+  if (!text) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) {}
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    area.setSelectionRange(0, text.length);
+    const copied = document.execCommand("copy");
+    area.remove();
+    return copied;
+  } catch (_) {
+    return false;
+  }
 }
 
 let nativeFullscreenSequence = 0;
@@ -897,6 +936,31 @@ function FilesApp({ context }) {
       download(data.state?.selectedFilesForAction || data.payload?.files || []);
       return;
     }
+    if (data.id === CopyPathAction.id) {
+      const selected = data.state?.selectedFilesForAction || [];
+      const trigger = data.state?.contextMenuTriggerFile || null;
+      let target = selected;
+      if (trigger && !selected.some((file) => file.id === trigger.id)) {
+        target = [trigger];
+      } else if (!target.length && trigger) {
+        target = [trigger];
+      } else if (!target.length) {
+        target = data.payload?.files || [];
+      }
+      const paths = target
+        .map((file) => fileSystemPath(root, file.id))
+        .filter(Boolean);
+      if (!paths.length) return;
+      copyText(paths.join("\n")).then((copied) => {
+        showToast(
+          copied
+            ? (paths.length === 1 ? "Path copied" : `${paths.length} paths copied`)
+            : "Could not copy the path.",
+          !copied,
+        );
+      });
+      return;
+    }
     if (
       data.id === ChonkyActions.MoveFiles.id
       || data.id === ChonkyActions.CopyFilesTo.id
@@ -908,7 +972,7 @@ function FilesApp({ context }) {
   }, [download, hidden, loadWith, openPreview, path, root, showToast]);
 
   const fileActions = useMemo(
-    () => [ChonkyActions.DownloadFiles],
+    () => [ChonkyActions.DownloadFiles, CopyPathAction],
     [],
   );
   const folderChain = useMemo(

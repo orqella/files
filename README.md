@@ -52,7 +52,8 @@ pending.
   text; only files whose bytes look binary show the “no inline preview”
   message.
   Use the viewer's **Download** button, or long-press / right-click the file
-  and choose **Download**.
+  and choose **Download**. The same menu has **Copy path**, which copies the
+  absolute path; a multi-file selection copies one path per line.
 - Video is transcoded with **ffmpeg** and streamed without buffering the whole
   file:
   - **Safari / iOS:** a VOD HLS playlist with on-demand 4-second segments,
