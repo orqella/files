@@ -31,6 +31,7 @@ function fileData(entry) {
     size: entry.is_dir || entry.size == null ? undefined : entry.size,
     modDate: entry.mtime ? new Date(entry.mtime * 1000) : undefined,
     kind: entry.kind,
+    mime: entry.mime || null,
     isHidden: false,
   };
 }
@@ -89,6 +90,49 @@ function formatBytes(value) {
   return `${size >= 10 ? Math.round(size) : size.toFixed(1)} ${units[index]}`;
 }
 
+const IMAGE_EXTENSIONS = new Set([
+  ".avif", ".bmp", ".gif", ".heic", ".heif", ".ico", ".jpeg", ".jpg",
+  ".png", ".svg", ".tif", ".tiff", ".webp",
+]);
+const VIDEO_EXTENSIONS = new Set([
+  ".3gp", ".avi", ".flv", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4",
+  ".mpeg", ".mpg", ".ogm", ".ogv", ".ts", ".webm", ".wmv",
+]);
+const AUDIO_EXTENSIONS = new Set([
+  ".aac", ".aiff", ".alac", ".flac", ".m4a", ".mp3", ".oga", ".ogg",
+  ".opus", ".wav", ".weba", ".wma",
+]);
+const TEXT_EXTENSIONS = new Set([
+  ".bash", ".c", ".cfg", ".cjs", ".conf", ".cpp", ".css", ".csv", ".env",
+  ".fish", ".go", ".graphql", ".h", ".hpp", ".html", ".ini", ".java",
+  ".js", ".json", ".jsonc", ".jsx", ".kt", ".log", ".lua", ".mjs", ".md",
+  ".markdown", ".php", ".pl", ".proto", ".py", ".r", ".rb", ".rs", ".sh",
+  ".sql", ".svelte", ".swift", ".toml", ".ts", ".tsv", ".tsx", ".txt",
+  ".vue", ".xml", ".yaml", ".yml", ".zsh",
+]);
+
+function extensionOf(name) {
+  const value = String(name || "");
+  const index = value.lastIndexOf(".");
+  return index >= 0 ? value.slice(index).toLowerCase() : "";
+}
+
+function kindFor(file) {
+  const mime = String(file?.mime || "").toLowerCase();
+  const extension = extensionOf(file?.name);
+  if (mime.startsWith("image/") || IMAGE_EXTENSIONS.has(extension)) return "image";
+  if (mime.startsWith("video/") || VIDEO_EXTENSIONS.has(extension)) return "video";
+  if (mime.startsWith("audio/") || AUDIO_EXTENSIONS.has(extension)) return "audio";
+  if (mime.startsWith("text/") || TEXT_EXTENSIONS.has(extension)) return "text";
+  return "none";
+}
+
+function canUseMedia(context) {
+  if (typeof window !== "undefined" && window.__ORQELLA_MODULE_ORIGIN) return false;
+  const origin = context?.origin;
+  return !origin || location.origin === origin;
+}
+
 function FilesApp({ context }) {
   const node = NODE(context);
   const config = context?.config || {};
@@ -107,6 +151,8 @@ function FilesApp({ context }) {
   const [truncated, setTruncated] = useState(false);
   const generation = useRef(0);
   const toastTimer = useRef(null);
+  const mediaPrefix = useRef("");
+  const mediaPrefixPromise = useRef(null);
   const roots = useMemo(
     () => mergeRoots(serverRoots, customRoots),
     [serverRoots, customRoots],
@@ -273,21 +319,77 @@ function FilesApp({ context }) {
     }
   }, [config.archive_downloads, root, showToast]);
 
+  const ensureMediaPrefix = useCallback(async () => {
+    if (mediaPrefix.current) return mediaPrefix.current;
+    if (mediaPrefixPromise.current) return mediaPrefixPromise.current;
+    const promise = (async () => {
+      const capability = await window.orqella.call("media.capability", {
+        ttl_secs: 6 * 60 * 60,
+      });
+      const prefix = capability?.prefix;
+      if (!prefix) throw new Error("Streaming is not available on this daemon.");
+      if (context?.module?.remote_node && !String(prefix).startsWith("/n/")) {
+        throw new Error("Streaming from another machine needs a newer hub build.");
+      }
+      mediaPrefix.current = prefix;
+      return prefix;
+    })();
+    mediaPrefixPromise.current = promise;
+    try {
+      return await promise;
+    } finally {
+      mediaPrefixPromise.current = null;
+    }
+  }, [context]);
+
   const openPreview = useCallback(async (file) => {
     if (!file || file.isDir) return;
     if (file.kind === "symlink" || file.kind === "other") {
       showToast("Symlinks and special files cannot be previewed.", true);
       return;
     }
-    setPreview({ file, loading: true });
-    try {
-      const query = new URLSearchParams({ root, path: file.id });
-      const result = await api(`/api/preview?${query}`);
-      setPreview({ file, loading: false, ...result });
-    } catch (previewError) {
-      setPreview({ file, loading: false, error: errorText(previewError) });
+    const kind = kindFor(file);
+    const query = new URLSearchParams({ root, path: file.id });
+    if ((kind === "video" || kind === "audio" || kind === "image") && canUseMedia(context)) {
+      try {
+        const prefix = await ensureMediaPrefix();
+        setPreview({
+          file,
+          kind,
+          loading: false,
+          mediaUrl: `${prefix}download?${query}`,
+          content_type: file.mime || "",
+          size: file.size,
+        });
+        return;
+      } catch (mediaError) {
+        if (kind !== "image") {
+          setPreview({
+            file,
+            kind,
+            loading: false,
+            error: `${errorText(mediaError)} Download the file to play it.`,
+          });
+          return;
+        }
+      }
+    } else if (kind === "video" || kind === "audio") {
+      setPreview({
+        file,
+        kind,
+        loading: false,
+        error: "Streaming is not available in this view. Download the file to play it.",
+      });
+      return;
     }
-  }, [root, showToast]);
+    setPreview({ file, kind, loading: true });
+    try {
+      const result = await api(`/api/preview?${query}`);
+      setPreview({ file, kind: result.kind || kind, loading: false, ...result });
+    } catch (previewError) {
+      setPreview({ file, kind, loading: false, error: errorText(previewError) });
+    }
+  }, [context, ensureMediaPrefix, root, showToast]);
 
   useEffect(() => {
     if (!preview) return undefined;
@@ -426,6 +528,55 @@ function FilesApp({ context }) {
                 <div className="files-preview-message">
                   <p>{preview.error}</p>
                 </div>
+              ) : preview.kind === "video" && preview.mediaUrl ? (
+                <video
+                  className="files-preview-media"
+                  src={preview.mediaUrl}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  autoPlay
+                  onError={() => setPreview((current) => (
+                    current
+                      ? {
+                        ...current,
+                        error: "This video format is not playable in this browser. Download it to open it locally.",
+                      }
+                      : current
+                  ))}
+                />
+              ) : preview.kind === "audio" && preview.mediaUrl ? (
+                <div className="files-preview-audio-wrap">
+                  <div className="files-preview-audio-glyph" aria-hidden="true">♪</div>
+                  <audio
+                    className="files-preview-audio"
+                    src={preview.mediaUrl}
+                    controls
+                    preload="metadata"
+                    autoPlay
+                    onError={() => setPreview((current) => (
+                      current
+                        ? {
+                          ...current,
+                          error: "This audio format is not playable in this browser. Download it to open it locally.",
+                        }
+                        : current
+                    ))}
+                  />
+                </div>
+              ) : preview.kind === "image" && preview.mediaUrl ? (
+                <img
+                  src={preview.mediaUrl}
+                  alt={preview.file.name}
+                  onError={() => setPreview((current) => (
+                    current
+                      ? {
+                        ...current,
+                        error: "This image could not be loaded. Download it to open it locally.",
+                      }
+                      : current
+                  ))}
+                />
               ) : preview.kind === "image" && preview.data ? (
                 <img
                   src={`data:${preview.content_type};base64,${preview.data}`}

@@ -44,6 +44,7 @@ class FilesServerTests(unittest.TestCase):
         documents = self.server.list_directory(str(self.home), "/Documents", False)
         self.assertEqual(documents["entries"][0]["path"], "/Documents/note.txt")
         self.assertEqual(documents["entries"][0]["size"], 5)
+        self.assertEqual(documents["entries"][0]["mime"], "text/plain")
         self.assertEqual(documents["parent"], "/")
 
     def test_hides_dotfiles_by_default(self):

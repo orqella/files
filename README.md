@@ -38,9 +38,18 @@ pending.
 - **Download** on a single file saves it with native browser progress.
   A folder or multi-selection downloads as a zip when archive downloads are
   enabled.
-- Tapping or double-clicking a file opens an in-page preview for images and
-  text instead of navigating the dashboard. Use **Download** in the preview to
-  save the file.
+- Tapping a file on mobile or double-clicking it on desktop opens the viewer:
+  images display, video and audio stream with controls, and text shows inline.
+  Use the viewer's **Download** button, or long-press / right-click the file
+  and choose **Download**.
+- Browser-playable video and audio stream through the daemon's
+  `media.capability` route, so seeking uses HTTP ranges and the file is not
+  buffered in memory. Codecs the browser cannot play show an error with a
+  download fallback; the module does not transcode.
+- On an isolated module origin (the Link browser client) images and text fall
+  back to in-page previews; video/audio show a download message instead of
+  streaming. Remote machines work when both the hub and peer have the
+  node-scoped media capability.
 - Double-clicking a folder opens it.
 
 Root choices and the last path are stored per machine through the module

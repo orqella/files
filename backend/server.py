@@ -286,10 +286,12 @@ def list_directory(root: str, virtual: str, show_hidden: bool) -> dict:
                 stat = None
             size = None
             mtime = None
+            mime = None
             if stat is not None:
                 mtime = int(stat.st_mtime)
                 if kind == "file":
                     size = int(stat.st_size)
+                    mime = mimetypes.guess_type(name)[0]
             entries.append(
                 {
                     "name": name,
@@ -298,6 +300,7 @@ def list_directory(root: str, virtual: str, show_hidden: bool) -> dict:
                     "kind": kind,
                     "size": size,
                     "mtime": mtime,
+                    "mime": mime,
                 }
             )
     entries.sort(key=lambda item: (not item["is_dir"], item["name"].casefold()))

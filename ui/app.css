@@ -204,6 +204,32 @@ body {
   object-fit: contain;
 }
 
+.files-preview-media {
+  display: block;
+  width: 100%;
+  max-height: min(68vh, 740px);
+  background: #000;
+}
+
+.files-preview-audio-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+  padding: 36px 20px;
+}
+
+.files-preview-audio-glyph {
+  color: var(--mint);
+  font-size: 52px;
+  line-height: 1;
+}
+
+.files-preview-audio {
+  width: min(540px, 100%);
+}
+
 .files-preview-body pre {
   box-sizing: border-box;
   align-self: flex-start;
@@ -328,6 +354,10 @@ body {
   }
 
   .files-preview-body img {
+    max-height: 58vh;
+  }
+
+  .files-preview-media {
     max-height: 58vh;
   }
 
