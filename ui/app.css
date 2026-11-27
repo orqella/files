@@ -82,7 +82,10 @@ body {
 
 .files-root-select .field {
   width: min(320px, 46vw);
-  height: 34px;
+  min-height: 34px;
+  height: auto;
+  padding: 5px 10px;
+  line-height: 1.35;
 }
 
 .files-hidden {
@@ -553,15 +556,18 @@ body {
 
   .files-actions {
     width: 100%;
+    align-items: center;
   }
 
   .files-root-select {
-    flex: 1;
+    flex: 1 0 100%;
+    width: 100%;
     min-width: 0;
   }
 
   .files-root-select .field {
-    width: 100%;
+    flex: 1;
+    width: auto;
     min-width: 0;
   }
 
