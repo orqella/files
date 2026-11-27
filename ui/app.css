@@ -335,6 +335,93 @@ body {
   line-height: 1.5;
 }
 
+.files-preview-body > pre.files-code {
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 2;
+}
+
+.files-preview-body > pre.files-code code {
+  display: block;
+  min-width: max-content;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  white-space: inherit;
+}
+
+.hljs {
+  color: var(--ink);
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-type,
+.hljs-section {
+  color: var(--mint);
+}
+
+.hljs-string,
+.hljs-attr,
+.hljs-template-tag,
+.hljs-regexp {
+  color: var(--amber);
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+  color: var(--accent-2);
+}
+
+.hljs-title,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: var(--mint);
+}
+
+.hljs-built_in,
+.hljs-function,
+.hljs-class .hljs-title {
+  color: var(--accent-2);
+}
+
+.hljs-variable,
+.hljs-params,
+.hljs-property {
+  color: var(--ink);
+}
+
+.hljs-meta {
+  color: var(--amber-2);
+}
+
+.hljs-deletion {
+  color: var(--red);
+}
+
+.hljs-addition {
+  color: var(--mint);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 700;
+}
+
 .files-markdown {
   box-sizing: border-box;
   width: 100%;

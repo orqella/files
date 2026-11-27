@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ChonkyActions, ChonkyIconName, FullFileBrowser, defineFileAction } from "chonky2";
 import { isMarkdownFile, MarkdownPreview } from "./markdown.js";
+import { CodePreview } from "./highlight.js";
 import { fileSystemPath } from "./paths.js";
 
 const CopyPathAction = defineFileAction({
@@ -1159,7 +1160,7 @@ function FilesApp({ context }) {
                 isMarkdownFile(preview.file) ? (
                   <MarkdownPreview text={preview.text} />
                 ) : (
-                  <pre>{preview.text}</pre>
+                  <CodePreview text={preview.text} file={preview.file} />
                 )
               ) : preview.reason === "binary" ? (
                 <div className="files-preview-message">

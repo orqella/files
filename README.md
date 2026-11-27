@@ -48,9 +48,11 @@ pending.
   images display, video and audio stream with controls, and text shows inline.
   Markdown files render CommonMark/GFM — headings, lists, tables, task
   lists, quotes, code blocks, and safe links — with `react-markdown` and
-  `remark-gfm`. Files with unknown extensions or MIME types are probed as
-  text; only files whose bytes look binary show the “no inline preview”
-  message.
+  `remark-gfm`. Code text files are syntax-highlighted with
+  `highlight.js`’s common bundle (about 35 languages); Markdown code fences
+  use the same highlighter. Files with unknown extensions or MIME types are
+  probed as text; only files whose bytes look binary show the “no inline
+  preview” message.
   Use the viewer's **Download** button, or long-press / right-click the file
   and choose **Download**. The same menu has **Copy path**, which copies the
   absolute path; a multi-file selection copies one path per line.

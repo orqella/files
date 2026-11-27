@@ -30,7 +30,8 @@ test("renders CommonMark and GFM tables, tasks, and code", () => {
   assert.match(html, /<table>/);
   assert.match(html, /<th>Name<\/th>/);
   assert.match(html, /type="checkbox"/);
-  assert.match(html, /<pre><code class="language-js">/);
+  assert.match(html, /class="language-js hljs"/);
+  assert.match(html, /hljs-keyword/);
   assert.match(html, /&lt;tag&gt;/);
 });
 
