@@ -163,6 +163,17 @@ body {
   box-shadow: 0 24px 70px rgba(0, 0, 0, .5);
 }
 
+.files-preview-backdrop.is-shell-fullscreen {
+  padding: 0;
+}
+
+.files-preview.is-shell-fullscreen {
+  width: 100vw;
+  height: 100vh;
+  border: 0;
+  border-radius: 0;
+}
+
 .files-preview-controls {
   position: absolute;
   top: calc(10px + env(safe-area-inset-top, 0px));

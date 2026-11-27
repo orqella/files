@@ -53,8 +53,9 @@ pending.
   - **Safari / iOS:** a VOD HLS playlist with on-demand 4-second segments,
     served through the daemon’s `media.capability` route. Native playback gives
     real duration, scrubbing, and instant start.
-  - **Chrome / Firefox / Edge:** fragmented MP4 over the module WebSocket, fed
-    into Media Source Extensions.
+  - **Chrome / Firefox / Edge / desktop app:** fragmented MP4 over the module
+    WebSocket, fed into Media Source Extensions. This starts playback in about a
+    second instead of waiting for a large direct file to load.
   - **No ffmpeg:** the original file is streamed directly when the browser can
     play it. Otherwise the viewer shows a clear error with Download.
 - The module does not pre-transcode whole videos. HLS segments are generated
@@ -65,6 +66,8 @@ pending.
 - On an isolated module origin (the Link browser client) images and text fall
   back to in-page previews. Video uses the WebSocket/MSE path; remote machines
   work when both the hub and peer have the node-scoped media capability.
+- In the viewer, the fullscreen control uses the desktop shell’s native
+  window fullscreen, or the native video player on mobile.
 - Double-clicking a folder opens it.
 
 Root choices and the last path are stored per machine through the module

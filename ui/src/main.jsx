@@ -904,14 +904,14 @@ function FilesApp({ context }) {
 
       {preview ? (
         <div
-          className="files-preview-backdrop"
+          className={`files-preview-backdrop${shellFullscreen ? " is-shell-fullscreen" : ""}`}
           onClick={(event) => {
             if (event.target === event.currentTarget) setPreview(null);
           }}
         >
           <section
             ref={stageRef}
-            className="files-preview"
+            className={`files-preview${shellFullscreen ? " is-shell-fullscreen" : ""}`}
             role="dialog"
             aria-modal="true"
             aria-label={`Preview ${preview.file.name}`}
