@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ChonkyActions, FullFileBrowser } from "chonky2";
-import { isMarkdownFile, renderMarkdown } from "./markdown.js";
+import { isMarkdownFile, MarkdownPreview } from "./markdown.js";
 
 const NODE = (context) => context?.node?.id || "local";
 const PREFS_PREFIX = "files.prefs.";
@@ -222,11 +222,6 @@ function requestNativeDesktopFullscreen(enabled) {
       finish(false);
     }
   });
-}
-
-function MarkdownPreview({ text }) {
-  const html = useMemo(() => renderMarkdown(text), [text]);
-  return <div className="files-markdown" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 function VideoPreview({ file, root, wsPath, mode, src, onError }) {

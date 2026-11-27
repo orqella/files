@@ -1,18 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isMarkdownFile, renderMarkdown } from "../ui/src/markdown.js";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
-test("renders headings, lists, quotes, and code fences", () => {
-  const html = renderMarkdown([
+import { isMarkdownFile, MarkdownPreview } from "../ui/src/markdown.js";
+
+const render = (text) => renderToStaticMarkup(React.createElement(MarkdownPreview, { text }));
+
+test("renders CommonMark and GFM tables, tasks, and code", () => {
+  const html = render([
     "# Title",
     "",
     "Some **bold** and *italic* and `code`.",
     "",
-    "- one",
-    "- two",
+    "| Name | Value |",
+    "| --- | --- |",
+    "| One | 1 |",
     "",
-    "> quoted",
+    "- [ ] todo",
+    "- [x] done",
     "",
     "```js",
     'const value = "<tag>";',
@@ -20,27 +27,35 @@ test("renders headings, lists, quotes, and code fences", () => {
   ].join("\n"));
   assert.match(html, /<h1>Title<\/h1>/);
   assert.match(html, /<strong>bold<\/strong>/);
-  assert.match(html, /<em>italic<\/em>/);
-  assert.match(html, /<ul><li>one<\/li><li>two<\/li><\/ul>/);
-  assert.match(html, /<blockquote>quoted<\/blockquote>/);
-  assert.match(html, /<pre class="md-code" data-lang="js">/);
+  assert.match(html, /<table>/);
+  assert.match(html, /<th>Name<\/th>/);
+  assert.match(html, /type="checkbox"/);
+  assert.match(html, /<pre><code class="language-js">/);
   assert.match(html, /&lt;tag&gt;/);
 });
 
-test("escapes raw HTML from the document", () => {
-  const html = renderMarkdown("<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>");
-  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
-  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+test("does not render raw HTML from the document", () => {
+  const html = render("<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>");
   assert.doesNotMatch(html, /<script>/);
   assert.doesNotMatch(html, /<img/);
 });
 
-test("only links absolute HTTP(S) URLs", () => {
-  const safe = renderMarkdown("[docs](https://example.com/docs)");
+test("only external links remain anchors", () => {
+  const safe = render("[docs](https://example.com/docs)");
   assert.match(safe, /<a href="https:\/\/example.com\/docs" target="_blank" rel="noreferrer noopener">docs<\/a>/);
-  const unsafe = renderMarkdown("[click](javascript:alert(1))");
-  assert.match(unsafe, /\[click\]\(javascript:alert\(1\)\)/);
+  const relative = render("[local](docs/readme.md)");
+  assert.match(relative, /<span class="md-link">local<\/span>/);
+  const unsafe = render("[click](javascript:alert(1))");
+  assert.doesNotMatch(unsafe, /javascript:/);
   assert.doesNotMatch(unsafe, /<a /);
+});
+
+test("renders images as labels or external links", () => {
+  const remote = render("![diagram](https://example.com/diagram.png)");
+  assert.match(remote, /\[image: diagram\]/);
+  assert.match(remote, /href="https:\/\/example.com\/diagram.png"/);
+  const local = render("![diagram](images/diagram.png)");
+  assert.match(local, /<span class="md-image">\[image: diagram\]<\/span>/);
 });
 
 test("identifies markdown files by extension or MIME type", () => {

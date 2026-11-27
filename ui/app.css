@@ -388,7 +388,7 @@ body {
   font-size: 0.88em;
 }
 
-.files-markdown .md-code {
+.files-markdown pre {
   margin: 0.8em 0;
   padding: 12px 14px;
   max-height: 520px;
@@ -398,12 +398,66 @@ body {
   background: var(--bg-soft);
 }
 
-.files-markdown .md-code code {
+.files-markdown pre code {
   padding: 0;
   background: transparent;
   font-size: 12px;
   line-height: 1.5;
   white-space: pre;
+}
+
+.files-markdown .md-table-wrap {
+  margin: 0.8em 0 1em;
+  overflow-x: auto;
+}
+
+.files-markdown table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+
+.files-markdown th,
+.files-markdown td {
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.files-markdown th {
+  background: var(--bg-soft);
+  font-weight: 650;
+}
+
+.files-markdown input[type="checkbox"] {
+  margin: 0 0.4em 0 0;
+  accent-color: var(--accent);
+  vertical-align: middle;
+}
+
+.files-markdown .task-list-item {
+  list-style: none;
+}
+
+.files-markdown .task-list-item input[type="checkbox"] {
+  margin-left: -1.2em;
+}
+
+.files-markdown .md-image {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.files-markdown a.md-image {
+  color: var(--accent);
+}
+
+.files-markdown .md-link {
+  color: var(--ink);
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
 }
 
 .files-markdown a {
