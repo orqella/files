@@ -1,0 +1,57 @@
+schema = 1
+id = "files"
+name = "Files"
+version = "0.1.0"
+api_version = "1"
+description = "Browse and download files from this machine."
+entry = "ui/index.html"
+overview = "ui/overview.html"
+overview_default = true
+page_default = true
+icon = "ui/icon.svg"
+node_scope = "node"
+permissions = ["backend", "downloads", "storage", "fs.pick", "node.metrics"]
+
+[ui]
+overview_width = 2
+overview_height = 2
+
+[backend]
+kind = "sidecar"
+command = ["python3", "backend/server.py"]
+health_path = "/health"
+ready_timeout_ms = 15000
+sandbox = false
+platforms = ["linux", "macos", "windows"]
+python = ">=3.9"
+
+[[config.fields]]
+key = "follow_symlinks"
+type = "boolean"
+label = "Follow symlinks inside the selected root"
+default = false
+help = "Symlinks are shown but cannot be opened or downloaded while this is off. Links that resolve outside the root are always rejected."
+
+[[config.fields]]
+key = "allow_protected"
+type = "boolean"
+label = "Show protected folders"
+default = false
+help = "Reveal Orqella's own config/data and common credential folders such as .ssh, .gnupg, and Keychains."
+
+[[config.fields]]
+key = "default_view"
+type = "select"
+label = "Default view"
+default = "list"
+options = [
+  { value = "list", label = "List" },
+  { value = "grid", label = "Grid" },
+]
+
+[[config.fields]]
+key = "archive_downloads"
+type = "boolean"
+label = "Download folders and multi-selection as zip"
+default = true
+help = "When off, only individual files can be downloaded."

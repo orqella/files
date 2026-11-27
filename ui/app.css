@@ -1,0 +1,217 @@
+:root {
+  color-scheme: dark light;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+.files-page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  height: 100dvh;
+  min-height: 0;
+  padding: 18px 20px 16px;
+}
+
+.files-boot {
+  margin: 24px;
+  font-size: 13px;
+}
+
+.files-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.files-heading {
+  min-width: 0;
+}
+
+.files-heading .eyebrow {
+  margin: 0 0 4px;
+}
+
+.files-title-row {
+  align-items: center;
+  gap: 9px;
+}
+
+.files-title-row h1 {
+  margin: 0;
+  font-size: clamp(1.25rem, 2.2vw, 1.75rem);
+  line-height: 1.15;
+}
+
+.files-root-path {
+  margin: 4px 0 0;
+  max-width: min(62vw, 760px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.files-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.files-root-select {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.files-root-select .field {
+  width: min(320px, 46vw);
+  height: 34px;
+}
+
+.files-hidden {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.files-notice {
+  margin: 0;
+  color: var(--amber);
+}
+
+.files-browser {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.files-error {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+
+.files-error p {
+  max-width: 720px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.files-toast {
+  position: fixed;
+  z-index: 90;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  max-width: min(92vw, 680px);
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+  overflow-wrap: anywhere;
+}
+
+.files-toast.bad {
+  border-color: var(--red);
+}
+
+/* Chonky's injected stylesheet lands after app.css; scope the override and
+   keep the explorer on the active Orqella theme. */
+.files-browser .chonky-theme,
+.files-browser .chonky-theme.chonky-dark {
+  --chonky-accent: var(--mint);
+  --chonky-bg: var(--panel);
+  --chonky-chrome-bg: var(--bg-soft);
+  --chonky-text: var(--ink);
+  --chonky-text-secondary: var(--muted);
+  --chonky-text-disabled: var(--muted);
+  --chonky-border: var(--line);
+  --chonky-divider: var(--line);
+  --chonky-selected-bg: var(--accent-soft);
+  --chonky-selected-hover-bg: var(--accent-soft);
+  --chonky-hover: var(--bg-soft);
+  --chonky-pressed: var(--panel-2);
+  --chonky-menu-bg: var(--panel);
+  --chonky-menu-border: var(--line);
+  --chonky-field-bg: var(--bg-soft);
+  --chonky-field-border: var(--line);
+  --chonky-field-border-hover: var(--mint-dim);
+  --chonky-focus-ring: var(--mint);
+  --chonky-placeholder: var(--muted);
+  --chonky-font: var(--font-sans);
+  --chonky-radius: var(--radius);
+  --chonky-radius-control: calc(var(--radius) * .7);
+  --chonky-radius-item: calc(var(--radius) * .55);
+  --chonky-control-height: 34px;
+}
+
+.files-browser .chonky-chonkyRoot {
+  height: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+@media (max-width: 720px) {
+  .files-page {
+    padding: 12px 10px 10px;
+    gap: 9px;
+  }
+
+  .files-head {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .files-root-path {
+    max-width: 86vw;
+  }
+
+  .files-actions {
+    width: 100%;
+  }
+
+  .files-root-select {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .files-root-select .field {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .files-actions .button,
+  .files-hidden {
+    flex: 0 0 auto;
+  }
+
+  .files-toast {
+    bottom: 12px;
+  }
+}

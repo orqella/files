@@ -1,0 +1,90 @@
+# Files
+
+A read-only file browser and downloader for Orqella.
+
+Files lists the selected machine's filesystem, lets you switch roots, search
+the current folder, and download a file, a folder, or a multi-file selection.
+Folders and multi-selections are streamed as a zip. The module never writes,
+renames, or deletes files.
+
+## Requirements
+
+- Orqella with the `downloads` host permission and `download.prepare` (the
+  module declares it; the daemon must implement it). This landed after 0.9.5;
+  a daemon that does not know `downloads` rejects the module at install time.
+- Python 3.9+ on the machine running the module. The sidecar is standard
+  library only.
+- The `backend` permission and the unsandboxed-sidecar acknowledgement. A file
+  browser needs to read the user's real home and mounted volumes; the sidecar
+  runs as the logged-in user, like the other first-party modules.
+
+## Install
+
+```bash
+orqella module dev ./files
+```
+
+Open Settings → Modules → Files and grant `backend`, `downloads`, `storage`,
+`fs.pick`, and `node.metrics`. `backend` and `downloads` are sensitive and start
+pending.
+
+## Use
+
+- **Root** switches between Home, standard user folders, mounted volumes, and
+  any folder added with **Choose folder**.
+- **Hidden** shows dotfiles. Protected paths (Orqella config/data, `.ssh`,
+  `.gnupg`, Keychains, and similar credential stores) stay hidden unless
+  `allow_protected` is enabled in the module settings.
+- **Download** on a single file saves it with native browser progress.
+  A folder or multi-selection downloads as a zip when archive downloads are
+  enabled.
+- Double-clicking a file downloads it; double-clicking a folder opens it.
+
+Root choices and the last path are stored per machine through the module
+`storage` API. They are not written into the module config.
+
+## Build the UI
+
+`ui/app.js` is a committed esbuild bundle. To rebuild it:
+
+```bash
+cd files
+npm install
+npm run build
+```
+
+The source is `ui/src/main.jsx`; the UI uses
+[chonky2](https://www.npmjs.com/package/chonky2) (MIT) and React 19.
+
+## Test
+
+```bash
+python3 -m unittest discover -s tests -v
+orqella module check .
+```
+
+## Architecture
+
+- `backend/server.py` is a loopback-only, module-token-authenticated HTTP
+  server. It exposes `/api/roots`, `/api/list`, and `/download`. It follows
+  `ORQELLA_HOST_HOME` because a sidecar's `HOME` is its module data directory.
+- `ui/src/main.jsx` renders chonky2 and calls `/api/list` through
+  `backend.request`. Downloads go through `download.prepare`; the daemon
+  streams the sidecar response and the shell starts the save.
+- Roots are an application boundary, not a privilege boundary. Every path is
+  resolved with `realpath` and checked against the root, and symlinks are
+  disabled by default.
+
+## Limitations
+
+- Large downloads are limited by the viewing client. The desktop app and a
+  desktop browser stream normally; the Link browser client buffers app and API
+  responses, so very large downloads should use a native client.
+- The iOS and Android native shells need their own download handlers before
+  they can save files.
+- The module is read-only by design. Uploads, rename, and delete are future
+  work and need their own permission and sidecar policy.
+
+## License
+
+MIT.

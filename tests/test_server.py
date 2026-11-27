@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import importlib.util
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+
+def load_server(home: str):
+    os.environ["ORQELLA_HOST_HOME"] = home
+    os.environ.setdefault("ORQELLA_MODULE_TOKEN", "test-token")
+    path = Path(__file__).resolve().parent.parent / "backend" / "server.py"
+    spec = importlib.util.spec_from_file_location("orqella_files_server", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+class FilesServerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.home = Path(self.temp.name)
+        (self.home / "Documents").mkdir()
+        (self.home / "Documents" / "note.txt").write_text("hello")
+        (self.home / "empty").mkdir()
+        self.server = load_server(str(self.home))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_rejects_traversal(self):
+        with self.assertRaises(self.server.ApiError):
+            self.server.resolve_path(str(self.home), "/../etc/passwd")
+        with self.assertRaises(self.server.ApiError):
+            self.server.resolve_path(str(self.home), "/Documents/../../etc")
+
+    def test_lists_only_the_selected_root(self):
+        listing = self.server.list_directory(str(self.home), "/", False)
+        names = [entry["name"] for entry in listing["entries"]]
+        self.assertIn("Documents", names)
+        self.assertTrue(listing["entries"][0]["is_dir"])
+        documents = self.server.list_directory(str(self.home), "/Documents", False)
+        self.assertEqual(documents["entries"][0]["path"], "/Documents/note.txt")
+        self.assertEqual(documents["entries"][0]["size"], 5)
+        self.assertEqual(documents["parent"], "/")
+
+    def test_hides_dotfiles_by_default(self):
+        (self.home / ".hidden").write_text("x")
+        names = [entry["name"] for entry in self.server.list_directory(str(self.home), "/", False)["entries"]]
+        self.assertNotIn(".hidden", names)
+        names = [entry["name"] for entry in self.server.list_directory(str(self.home), "/", True)["entries"]]
+        self.assertIn(".hidden", names)
+
+    def test_hides_protected_paths_even_when_hidden_is_on(self):
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh" / "id_ed25519").write_text("secret")
+        names = [entry["name"] for entry in self.server.list_directory(str(self.home), "/", True)["entries"]]
+        self.assertNotIn(".ssh", names)
+        with self.assertRaises(self.server.ApiError):
+            self.server.resolve_path(str(self.home), "/.ssh/id_ed25519")
+
+    def test_archive_collects_directories_and_files(self):
+        entries, total = self.server.collect_archive(
+            str(self.home), ["/Documents", "/empty"]
+        )
+        names = [name for _, name, _ in entries]
+        self.assertIn("Documents", names)
+        self.assertIn("Documents/note.txt", names)
+        self.assertEqual(total, 5)
+
+    def test_range_parser(self):
+        self.assertEqual(self.server.parse_range("bytes=0-4", 10), (0, 4, True))
+        self.assertEqual(self.server.parse_range("bytes=5-", 10), (5, 9, True))
+        self.assertEqual(self.server.parse_range("bytes=-3", 10), (7, 9, True))
+        with self.assertRaises(self.server.ApiError):
+            self.server.parse_range("bytes=20-30", 10)
+
+
+if __name__ == "__main__":
+    unittest.main()
