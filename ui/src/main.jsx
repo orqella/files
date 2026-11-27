@@ -199,11 +199,16 @@ function VideoPreview({ file, root, wsPath, mode, src, onError }) {
     let failed = false;
     let started = false;
     let received = 0;
+    let watchdog = null;
     const queue = [];
 
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      if (watchdog) {
+        clearTimeout(watchdog);
+        watchdog = null;
+      }
       try { if (socket) socket.close(); } catch (_) {}
       socket = null;
       try {
@@ -228,6 +233,10 @@ function VideoPreview({ file, root, wsPath, mode, src, onError }) {
       cleanup();
       onError();
     };
+
+    watchdog = setTimeout(() => {
+      if (!started) fail();
+    }, 15000);
 
     const pump = () => {
       if (closed || !buffer || buffer.updating || !queue.length) return;
@@ -277,6 +286,10 @@ function VideoPreview({ file, root, wsPath, mode, src, onError }) {
           const end = buffer.buffered.end(buffer.buffered.length - 1);
           if (end > 0.4) {
             started = true;
+            if (watchdog) {
+              clearTimeout(watchdog);
+              watchdog = null;
+            }
             video.play().catch(() => {});
           }
         }
@@ -316,6 +329,40 @@ function VideoPreview({ file, root, wsPath, mode, src, onError }) {
     return cleanup;
   }, [file.id, mode, onError, root, wsPath]);
 
+  useEffect(() => {
+    if (mode === "mse") return undefined;
+    const video = videoRef.current;
+    if (!video) return undefined;
+    let timer = null;
+    let done = false;
+    const clear = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    const settle = () => {
+      done = true;
+      clear();
+    };
+    const arm = () => {
+      clear();
+      if (done) return;
+      timer = setTimeout(() => {
+        if (!done && !video.paused) onError();
+      }, 12000);
+    };
+    const onPlaying = () => settle();
+    video.addEventListener("playing", onPlaying);
+    video.addEventListener("play", arm);
+    if (!video.paused) arm();
+    return () => {
+      clear();
+      video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("play", arm);
+    };
+  }, [mode, onError, src]);
+
   return (
     <div className="files-preview-player">
       <video
@@ -338,6 +385,7 @@ function FilesApp({ context }) {
   const node = NODE(context);
   const config = context?.config || {};
   const darkMode = context?.theme === "dark";
+  const client = context?.client || "browser";
   const [serverRoots, setServerRoots] = useState([]);
   const [customRoots, setCustomRoots] = useState([]);
   const [root, setRoot] = useState("");
@@ -567,6 +615,23 @@ function FilesApp({ context }) {
     if (kind === "video") {
       setPreview({ file, kind, loading: true });
       try {
+        if (client === "desktop" && canUseMedia(context)) {
+          try {
+            const prefix = await ensureMediaPrefix();
+            setPreview({
+              file,
+              kind,
+              loading: false,
+              mode: "direct",
+              mediaUrl: `${prefix}download?${query}`,
+              content_type: file.mime || "",
+              size: file.size,
+            });
+            return;
+          } catch (_) {
+            // Fall through to HLS/MSE.
+          }
+        }
         if (capabilities.hls && canUseMedia(context) && supportsNativeHls()) {
           const info = await api(`/api/hls?${query}`);
           if (!info?.playlist) {
@@ -684,7 +749,7 @@ function FilesApp({ context }) {
     } catch (previewError) {
       setPreview({ file, kind, loading: false, error: errorText(previewError) });
     }
-  }, [capabilities, context, ensureMediaPrefix, root, showToast]);
+  }, [capabilities, client, context, ensureMediaPrefix, root, showToast]);
 
   const handleVideoError = useCallback(() => {
     setPreview((current) => {
@@ -810,26 +875,32 @@ function FilesApp({ context }) {
             aria-modal="true"
             aria-label={`Preview ${preview.file.name}`}
           >
-            <header className="files-preview-head">
-              <div>
-                <p className="eyebrow">Preview</p>
-                <h2>{preview.file.name}</h2>
-                <p className="small muted">
-                  {formatBytes(preview.size ?? preview.file.size)}
-                  {preview.content_type ? ` · ${preview.content_type}` : ""}
-                  {preview.truncated ? " · truncated" : ""}
-                </p>
-              </div>
+            <div className="files-preview-controls">
               <button
                 type="button"
-                className="icon-button"
+                className="files-preview-control"
+                aria-label="Download file"
+                title="Download"
+                onClick={() => download([preview.file])}
+                disabled={preview.loading}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 3v12" />
+                  <path d="m7 10 5 5 5-5" />
+                  <path d="M5 21h14" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="files-preview-control"
                 aria-label="Close preview"
+                title="Close"
                 onClick={() => setPreview(null)}
               >
                 ×
               </button>
-            </header>
-            <div className="files-preview-body">
+            </div>
+            <div className={`files-preview-body${preview.kind === "text" ? " is-text" : ""}`}>
               {preview.loading ? (
                 <p className="muted">Loading preview…</p>
               ) : preview.error ? (
@@ -903,19 +974,6 @@ function FilesApp({ context }) {
                 </div>
               )}
             </div>
-            <footer className="files-preview-foot">
-              <button
-                type="button"
-                className="button"
-                onClick={() => download([preview.file])}
-                disabled={preview.loading}
-              >
-                Download
-              </button>
-              <button type="button" className="button ghost" onClick={() => setPreview(null)}>
-                Close
-              </button>
-            </footer>
           </section>
         </div>
       ) : null}

@@ -145,70 +145,94 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 18px;
-  background: rgba(0, 0, 0, .64);
+  padding: 2vh 2vw;
+  background: rgba(0, 0, 0, .72);
 }
 
 .files-preview {
+  position: relative;
   display: flex;
   flex-direction: column;
-  width: min(940px, 100%);
-  max-height: min(88vh, 920px);
+  width: min(1400px, 96vw);
+  height: min(94vh, 1100px);
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--panel);
+  background: #000;
   color: var(--ink);
-  box-shadow: 0 24px 70px rgba(0, 0, 0, .45);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .5);
 }
 
-.files-preview-head {
+.files-preview-controls {
+  position: absolute;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  right: 10px;
+  z-index: 5;
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
 }
 
-.files-preview-head .eyebrow {
-  margin: 0 0 3px;
+.files-preview-control {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid rgba(255, 255, 255, .22);
+  border-radius: 999px;
+  background: rgba(10, 10, 14, .62);
+  color: #fff;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 
-.files-preview-head h2 {
-  margin: 0;
-  font-size: 1.02rem;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
+.files-preview-control:hover {
+  background: rgba(10, 10, 14, .82);
 }
 
-.files-preview-head p {
-  margin: 4px 0 0;
-  overflow-wrap: anywhere;
+.files-preview-control:disabled {
+  opacity: .4;
+  cursor: default;
+}
+
+.files-preview-control svg {
+  width: 18px;
+  height: 18px;
 }
 
 .files-preview-body {
   display: flex;
   flex: 1;
-  min-height: 0;
   align-items: center;
   justify-content: center;
+  min-height: 0;
   overflow: auto;
-  background: var(--bg-soft);
+  background: #000;
+}
+
+.files-preview-body.is-text {
+  align-items: stretch;
+  background: var(--panel);
 }
 
 .files-preview-body img {
   display: block;
+  width: 100%;
+  height: 100%;
   max-width: 100%;
-  max-height: min(68vh, 740px);
+  max-height: 100%;
   object-fit: contain;
 }
 
 .files-preview-media {
   display: block;
   width: 100%;
-  max-height: min(68vh, 740px);
+  height: 100%;
+  max-height: 100%;
   background: #000;
+  object-fit: contain;
 }
 
 .files-preview-player {
@@ -216,6 +240,8 @@ body {
   align-items: center;
   justify-content: center;
   width: 100%;
+  height: 100%;
+  min-height: 0;
   background: #000;
 }
 
@@ -223,9 +249,12 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 18px;
   width: 100%;
-  padding: 36px 20px;
+  height: 100%;
+  padding: 36px 24px;
+  background: var(--panel);
 }
 
 .files-preview-audio-glyph {
@@ -240,35 +269,36 @@ body {
 
 .files-preview-body pre {
   box-sizing: border-box;
-  align-self: flex-start;
+  align-self: stretch;
   width: 100%;
+  height: 100%;
   margin: 0;
-  padding: 16px;
+  padding: 56px 24px 24px;
+  overflow: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   color: var(--ink);
+  background: var(--panel);
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;
 }
 
 .files-preview-message {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
   padding: 28px;
-  text-align: center;
   color: var(--muted);
+  background: var(--panel);
+  text-align: center;
 }
 
 .files-preview-message p {
   margin: 0;
   overflow-wrap: anywhere;
-}
-
-.files-preview-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 16px;
-  border-top: 1px solid var(--line);
 }
 
 /* Chonky's injected stylesheet lands after app.css; scope the override and
@@ -355,21 +385,11 @@ body {
   .files-preview {
     width: 100%;
     height: 100%;
-    max-height: none;
     border: 0;
     border-radius: 0;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
-  .files-preview-body img {
-    max-height: 58vh;
-  }
-
-  .files-preview-media {
-    max-height: 58vh;
-  }
-
-  .files-preview-foot {
-    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  .files-preview-body pre {
+    padding: 56px 16px 20px;
   }
 }
