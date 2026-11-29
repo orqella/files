@@ -98,6 +98,27 @@ body {
   color: var(--amber);
 }
 
+.files-load-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  color: var(--red);
+}
+
+.files-load-error > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.files-load-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .files-browser {
   flex: 1;
   min-height: 0;
@@ -119,6 +140,14 @@ body {
   max-width: 720px;
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.files-error-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .files-toast {

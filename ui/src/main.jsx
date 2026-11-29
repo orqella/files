@@ -497,6 +497,7 @@ function FilesApp({ context }) {
   const [files, setFiles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [failedLoad, setFailedLoad] = useState(null);
   const [notice, setNotice] = useState("");
   const [toast, setToast] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -504,6 +505,7 @@ function FilesApp({ context }) {
   const [capabilities, setCapabilities] = useState({ ffmpeg: false, hls: false });
   const [truncated, setTruncated] = useState(false);
   const generation = useRef(0);
+  const hasView = useRef(false);
   const toastTimer = useRef(null);
   const mediaPrefix = useRef("");
   const mediaPrefixPromise = useRef(null);
@@ -546,15 +548,12 @@ function FilesApp({ context }) {
   }, [node]);
 
   const loadWith = useCallback(async (nextRoot, nextPath, nextHidden) => {
-    if (!nextRoot) return;
+    if (!nextRoot) return false;
     const generationId = ++generation.current;
-    setRoot(nextRoot);
-    setPath(nextPath || "/");
-    setHidden(Boolean(nextHidden));
     setLoading(true);
     setError("");
+    setFailedLoad(null);
     setNotice("");
-    savePrefs({ root: nextRoot, path: nextPath || "/", hidden: Boolean(nextHidden) });
     try {
       const query = new URLSearchParams({
         root: nextRoot,
@@ -562,17 +561,34 @@ function FilesApp({ context }) {
         hidden: nextHidden ? "1" : "0",
       });
       const result = await api(`/api/list?${query}`);
-      if (generationId !== generation.current) return;
-      setPath(result.path || nextPath || "/");
+      if (generationId !== generation.current) return false;
+      const resolvedPath = result.path || nextPath || "/";
+      setRoot(nextRoot);
+      setPath(resolvedPath);
+      setHidden(Boolean(nextHidden));
       setFiles((result.entries || []).map(fileData));
       setTruncated(Boolean(result.truncated));
+      hasView.current = true;
+      savePrefs({ root: nextRoot, path: resolvedPath, hidden: Boolean(nextHidden) });
       if (result.truncated) {
         setNotice("This folder has more entries than the browser shows. Open a subfolder or use search.");
       }
+      return true;
     } catch (loadError) {
-      if (generationId !== generation.current) return;
-      setFiles([]);
-      setError(errorText(loadError));
+      if (generationId !== generation.current) return false;
+      const message = errorText(loadError);
+      setFailedLoad({ root: nextRoot, path: nextPath || "/", hidden: Boolean(nextHidden) });
+      if (!hasView.current) {
+        // There is no last-known-good view yet. Show the attempted location so
+        // the root selector and retry controls still have context.
+        setRoot(nextRoot);
+        setPath(nextPath || "/");
+        setHidden(Boolean(nextHidden));
+        setFiles([]);
+        setTruncated(false);
+      }
+      setError(message);
+      return false;
     } finally {
       if (generationId === generation.current) setLoading(false);
     }
@@ -610,7 +626,23 @@ function FilesApp({ context }) {
           setLoading(false);
           return;
         }
-        await loadWith(wanted, wantedPath, wantedHidden);
+        let opened = await loadWith(wanted, wantedPath, wantedHidden);
+        if (!alive) return;
+        if (!opened && wantedPath !== "/") {
+          const fallback = await loadWith(wanted, "/", wantedHidden);
+          if (!alive) return;
+          if (fallback) {
+            showToast(`Could not open ${wantedPath}; showing the root instead.`, true);
+          }
+          opened = fallback;
+        }
+        if (!opened && merged[0]?.path && wanted !== merged[0].path) {
+          const fallback = await loadWith(merged[0].path, "/", wantedHidden);
+          if (!alive) return;
+          if (fallback) {
+            showToast(`Could not open ${rootLabel({ path: wanted })}; showing ${rootLabel(merged[0])}.`, true);
+          }
+        }
       } catch (initError) {
         if (!alive) return;
         setError(errorText(initError));
@@ -620,11 +652,10 @@ function FilesApp({ context }) {
     return () => {
       alive = false;
     };
-  }, [loadWith, node]);
+  }, [loadWith, node, showToast]);
 
   const changeRoot = (event) => {
     const nextRoot = event.target.value;
-    savePrefs({ root: nextRoot, path: "/", hidden });
     loadWith(nextRoot, "/", hidden);
   };
 
@@ -641,7 +672,6 @@ function FilesApp({ context }) {
       ]);
       setCustomRoots(nextCustom);
       saveRoots(nextCustom);
-      savePrefs({ root: result.path, path: "/", hidden });
       loadWith(result.path, "/", hidden);
     } catch (pickError) {
       showToast(errorText(pickError), true);
@@ -650,9 +680,21 @@ function FilesApp({ context }) {
 
   const refresh = () => loadWith(root, path, hidden);
 
+  const retry = () => {
+    if (failedLoad) {
+      loadWith(failedLoad.root, failedLoad.path, failedLoad.hidden);
+    } else {
+      refresh();
+    }
+  };
+
+  const dismissError = () => {
+    setError("");
+    setFailedLoad(null);
+  };
+
   const toggleHidden = (event) => {
     const next = event.target.checked;
-    savePrefs({ root, path, hidden: next });
     loadWith(root, path, next);
   };
 
@@ -1016,11 +1058,38 @@ function FilesApp({ context }) {
 
       {notice ? <p className="files-notice small">{notice}</p> : null}
 
+      {error && hasView.current ? (
+        <div className="files-notice files-load-error" role="alert">
+          <span>{error}</span>
+          <span className="files-load-error-actions">
+            <button type="button" className="button ghost small-button" onClick={retry} disabled={loading}>
+              Retry
+            </button>
+            <button type="button" className="button ghost small-button" onClick={dismissError}>
+              Dismiss
+            </button>
+          </span>
+        </div>
+      ) : null}
+
       <section className="files-browser" aria-busy={loading}>
-        {error ? (
+        {error && !hasView.current ? (
           <div className="empty files-error">
             <p>{error}</p>
-            <button type="button" className="button" onClick={() => window.location.reload()}>Try again</button>
+            <div className="files-error-actions">
+              <button type="button" className="button" onClick={retry} disabled={loading}>
+                Retry
+              </button>
+              {roots[0] && root !== roots[0].path ? (
+                <button
+                  type="button"
+                  className="button ghost"
+                  onClick={() => loadWith(roots[0].path, "/", hidden)}
+                >
+                  Open {rootLabel(roots[0])}
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : (
           <FullFileBrowser

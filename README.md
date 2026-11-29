@@ -68,6 +68,9 @@ pending.
 - **Hidden** shows dotfiles. Protected paths (Orqella config/data, `.ssh`,
   `.gnupg`, Keychains, and similar credential stores) stay hidden unless
   `allow_protected` is enabled in the module settings.
+- If a folder or root cannot be listed, Files keeps the last successful
+  directory on screen and shows a retry/dismiss notice. A saved location that
+  no longer works falls back to the root on startup.
 - **Download** on a single file saves it with native browser progress.
   A folder or multi-selection downloads as a zip when archive downloads are
   enabled. In the Orqella mobile apps the prepared URL goes to the native
