@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ChonkyActions, ChonkyIconName, FullFileBrowser, defineFileAction } from "chonky2";
+import { ChonkyActions, ChonkyIconName, FullFileBrowser, ToolbarButton, defineFileAction } from "chonky2";
 import { isMarkdownFile, MarkdownPreview } from "./markdown.js";
 import { CodePreview } from "./highlight.js";
 import { fileSystemPath } from "./paths.js";
@@ -13,6 +13,16 @@ const CopyPathAction = defineFileAction({
     contextMenu: true,
     icon: ChonkyIconName.copy,
     tooltip: "Copy path",
+  },
+});
+
+const ChooseFolderAction = defineFileAction({
+  id: "files.choose-folder",
+  button: {
+    name: "Choose folder",
+    toolbar: true,
+    group: "Options",
+    icon: ChonkyIconName.folder,
   },
 });
 
@@ -503,7 +513,6 @@ function FilesApp({ context }) {
   const [preview, setPreview] = useState(null);
   const [shellFullscreen, setShellFullscreen] = useState(false);
   const [capabilities, setCapabilities] = useState({ ffmpeg: false, hls: false });
-  const [truncated, setTruncated] = useState(false);
   const generation = useRef(0);
   const hasView = useRef(false);
   const toastTimer = useRef(null);
@@ -518,6 +527,18 @@ function FilesApp({ context }) {
   const rootName = useMemo(
     () => roots.find((item) => item.path === root)?.name || "Files",
     [roots, root],
+  );
+  const HiddenFilesAction = useMemo(
+    () => defineFileAction({
+      id: "files.toggle-hidden",
+      button: {
+        name: hidden ? "Hide hidden files" : "Show hidden files",
+        toolbar: true,
+        group: "Options",
+        icon: ChonkyIconName.hidden,
+      },
+    }),
+    [hidden],
   );
   const modulePath = useMemo(() => {
     const id = encodeURIComponent(context?.module?.id || "files");
@@ -567,7 +588,6 @@ function FilesApp({ context }) {
       setPath(resolvedPath);
       setHidden(Boolean(nextHidden));
       setFiles((result.entries || []).map(fileData));
-      setTruncated(Boolean(result.truncated));
       hasView.current = true;
       savePrefs({ root: nextRoot, path: resolvedPath, hidden: Boolean(nextHidden) });
       if (result.truncated) {
@@ -585,7 +605,6 @@ function FilesApp({ context }) {
         setPath(nextPath || "/");
         setHidden(Boolean(nextHidden));
         setFiles([]);
-        setTruncated(false);
       }
       setError(message);
       return false;
@@ -659,7 +678,7 @@ function FilesApp({ context }) {
     loadWith(nextRoot, "/", hidden);
   };
 
-  const chooseRoot = async () => {
+  const chooseRoot = useCallback(async () => {
     try {
       const result = await window.orqella.call("system.pick_directory", {
         node,
@@ -676,7 +695,7 @@ function FilesApp({ context }) {
     } catch (pickError) {
       showToast(errorText(pickError), true);
     }
-  };
+  }, [customRoots, hidden, loadWith, node, saveRoots, showToast]);
 
   const refresh = () => loadWith(root, path, hidden);
 
@@ -691,11 +710,6 @@ function FilesApp({ context }) {
   const dismissError = () => {
     setError("");
     setFailedLoad(null);
-  };
-
-  const toggleHidden = (event) => {
-    const next = event.target.checked;
-    loadWith(root, path, next);
   };
 
   const download = useCallback(async (items) => {
@@ -965,6 +979,14 @@ function FilesApp({ context }) {
   }, [preview]);
 
   const onFileAction = useCallback((data) => {
+    if (data.id === ChooseFolderAction.id) {
+      chooseRoot();
+      return;
+    }
+    if (data.id === HiddenFilesAction.id) {
+      loadWith(root, path, !hidden);
+      return;
+    }
     if (data.id === ChonkyActions.OpenFiles.id) {
       const target = data.payload?.targetFile || data.payload?.files?.[0];
       if (!target) return;
@@ -1012,11 +1034,16 @@ function FilesApp({ context }) {
       showToast("This browser is read-only.", true);
       loadWith(root, path, hidden);
     }
-  }, [download, hidden, loadWith, openPreview, path, root, showToast]);
+  }, [chooseRoot, download, hidden, HiddenFilesAction, loadWith, openPreview, path, root, showToast]);
 
   const fileActions = useMemo(
-    () => [ChonkyActions.DownloadFiles, CopyPathAction],
-    [],
+    () => [
+      ChonkyActions.DownloadFiles,
+      CopyPathAction,
+      ChooseFolderAction,
+      HiddenFilesAction,
+    ],
+    [HiddenFilesAction],
   );
   const folderChain = useMemo(
     () => chainFor(rootName, path),
@@ -1028,34 +1055,6 @@ function FilesApp({ context }) {
 
   return (
     <main className="files-page">
-      <header className="files-head">
-        <div className="files-heading">
-          <p className="eyebrow">Files</p>
-          <div className="row wrap files-title-row">
-            <h1>{rootName}</h1>
-            <span className="chip">Read-only</span>
-            {truncated ? <span className="chip warn">Truncated</span> : null}
-          </div>
-          <p className="small muted files-root-path" title={root}>{root}</p>
-        </div>
-        <div className="files-actions">
-          <label className="files-root-select">
-            <span className="small muted">Root</span>
-            <select className="field" value={root} onChange={changeRoot} disabled={!roots.length}>
-              {roots.map((item) => (
-                <option key={item.path} value={item.path}>{item.name} — {item.path}</option>
-              ))}
-            </select>
-          </label>
-          <button type="button" className="button ghost" onClick={chooseRoot}>Choose folder</button>
-          <label className="config-check files-hidden">
-            <input type="checkbox" checked={hidden} onChange={toggleHidden} />
-            <span>Hidden</span>
-          </label>
-          <button type="button" className="button ghost" onClick={refresh} disabled={loading}>Refresh</button>
-        </div>
-      </header>
-
       {notice ? <p className="files-notice small">{notice}</p> : null}
 
       {error && hasView.current ? (
@@ -1097,6 +1096,34 @@ function FilesApp({ context }) {
             folderChain={folderChain}
             fileActions={fileActions}
             onFileAction={onFileAction}
+            toolbarStart={(
+              <label className="files-toolbar-root">
+                <select
+                  className="files-toolbar-root-select"
+                  value={root}
+                  onChange={changeRoot}
+                  disabled={!roots.length}
+                  title={root}
+                  aria-label="Root folder"
+                >
+                  {roots.map((item) => (
+                    <option key={item.path} value={item.path} title={item.path}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            toolbarEnd={(
+              <ToolbarButton
+                text="Refresh"
+                tooltip="Refresh"
+                icon={ChonkyIconName.refresh}
+                iconOnly
+                onClick={refresh}
+                disabled={loading}
+              />
+            )}
             defaultFileViewActionId={defaultView}
             disableDefaultFileActions={[ChonkyActions.ToggleHiddenFiles.id]}
             darkMode={darkMode}

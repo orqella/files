@@ -64,10 +64,12 @@ pending.
 ## Use
 
 - **Root** switches between Home, standard user folders, mounted volumes, and
-  any folder added with **Choose folder**.
-- **Hidden** shows dotfiles. Protected paths (Orqella config/data, `.ssh`,
-  `.gnupg`, Keychains, and similar credential stores) stay hidden unless
-  `allow_protected` is enabled in the module settings.
+  any folder added with **Options → Choose folder**. The root selector sits in
+  the file-browser toolbar beside **Actions** and **Options**; **Refresh** is at
+  the end of the same bar.
+- **Options → Show hidden files** shows dotfiles. Protected paths (Orqella
+  config/data, `.ssh`, `.gnupg`, Keychains, and similar credential stores) stay
+  hidden unless `allow_protected` is enabled in the module settings.
 - If a folder or root cannot be listed, Files keeps the last successful
   directory on screen and shows a retry/dismiss notice. A saved location that
   no longer works falls back to the root on startup.

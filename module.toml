@@ -1,7 +1,7 @@
 schema = 1
 id = "files"
 name = "Files"
-version = "0.2.1"
+version = "0.2.2"
 api_version = "1"
 description = "Browse, preview, and download files from this machine."
 entry = "ui/index.html"
