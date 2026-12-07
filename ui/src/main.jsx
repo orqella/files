@@ -959,11 +959,49 @@ function FilesApp({ context }) {
   useEffect(() => {
     if (!preview) return undefined;
     const onKeyDown = (event) => {
-      if (event.key === "Escape") setPreview(null);
+      if (event.key !== "Escape") return;
+
+      // Escape first leaves fullscreen. Only a second Escape closes the
+      // preview. The desktop shell owns a native window fullscreen state; the
+      // browser owns document fullscreen; iOS videos own their native player.
+      if (shellFullscreen) {
+        event.preventDefault();
+        event.stopPropagation();
+        setShellFullscreen(false);
+        requestFullscreenHost(false).catch(() => {});
+        return;
+      }
+
+      const fullscreenElement = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fullscreenElement) {
+        event.preventDefault();
+        event.stopPropagation();
+        const exit =
+          document.exitFullscreen || document.webkitExitFullscreen;
+        if (typeof exit === "function") {
+          try {
+            const result = exit.call(document);
+            if (result && typeof result.catch === "function") result.catch(() => {});
+          } catch (_) {}
+        }
+        return;
+      }
+
+      const video = stageRef.current?.querySelector("video");
+      if (video?.webkitDisplayingFullscreen) {
+        event.preventDefault();
+        event.stopPropagation();
+        try {
+          video.webkitExitFullscreen?.();
+        } catch (_) {}
+        return;
+      }
+
+      setPreview(null);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [preview]);
+  }, [preview, requestFullscreenHost, shellFullscreen]);
 
   const onFileAction = useCallback((data) => {
     if (data.id === ChooseFolderAction.id) {
