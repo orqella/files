@@ -174,19 +174,6 @@ function supportsNativeHls() {
   }
 }
 
-function isOpaqueFrame() {
-  try {
-    if (window.origin === "null") return true;
-  } catch (_) {}
-  try {
-    // Accessing storage throws in a sandboxed opaque origin.
-    void window.localStorage.length;
-  } catch (_) {
-    return true;
-  }
-  return false;
-}
-
 function mediaSourceSupport() {
   const Ctor = window.ManagedMediaSource || window.MediaSource || null;
   if (!Ctor) return null;
@@ -794,10 +781,10 @@ function FilesApp({ context }) {
   const videoModes = useMemo(() => {
     const modes = [];
     if (isDesktop) {
-      // WebKitGTK rejects MediaSource blob URLs in an opaque sandboxed module
-      // frame (the desktop gateway uses one). Go straight to direct playback;
-      // waiting for the MSE watchdog leaves the preview black for 15 seconds.
-      if (mediaSourceSupport() && !isOpaqueFrame()) modes.push("mse");
+      // Never use MSE in the desktop shell. WebKitGTK's MSE path can abort
+      // the web process, and MediaSource blob URLs are unreliable in module
+      // frames. The daemon's media route supports Range, so direct playback
+      // streams the file without buffering it in the page.
       if (capabilities.hls && canUseMedia(context) && supportsNativeHls()) modes.push("hls");
       if (canUseMedia(context)) modes.push("direct");
     } else {
