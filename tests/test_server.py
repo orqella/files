@@ -139,6 +139,97 @@ class FilesServerTests(unittest.TestCase):
         self.assertEqual(control["kind"], "none")
         self.assertEqual(control["reason"], "binary")
 
+    def test_thumbnail_cache_is_bounded(self):
+        self.server.THUMB_DIR = self.home / "thumbs"
+        self.server.THUMB_DIR.mkdir()
+        self.server.THUMB_MAX_FILES = 3
+        for index in range(6):
+            path = self.server.THUMB_DIR / f"thumb{index}.jpg"
+            path.write_bytes(b"x")
+            os.utime(path, (1000 + index, 1000 + index))
+        self.server._thumb_cleanup(now=2000)
+        remaining = sorted(path.name for path in self.server.THUMB_DIR.iterdir())
+        self.assertEqual(remaining, ["thumb3.jpg", "thumb4.jpg", "thumb5.jpg"])
+
+    def test_thumbnail_falls_back_to_web_image_without_ffmpeg(self):
+        self.server.THUMB_DIR = self.home / "thumbs"
+        self.server.FFMPEG = None
+        image = self.home / "pixel.png"
+        image.write_bytes(
+            bytes.fromhex(
+                "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4"
+                "890000000d49444154789c6360000002000154a24f5f0000000049454e44ae42"
+                "6082"
+            )
+        )
+        data, content_type = self.server.thumbnail_payload(str(self.home), "/pixel.png")
+        self.assertEqual(content_type, "image/png")
+        self.assertTrue(data.startswith(b"\x89PNG"))
+        with self.assertRaises(self.server.ApiError):
+            self.server.thumbnail_payload(str(self.home), "/Documents/note.txt")
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is not installed")
+    def test_generates_and_caches_image_and_video_thumbnails(self):
+        self.server.THUMB_DIR = self.home / "thumbs"
+        image = self.home / "photo.jpg"
+        subprocess.run(
+            [
+                shutil.which("ffmpeg"),
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=640x480:rate=1",
+                "-frames:v",
+                "1",
+                "-y",
+                str(image),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        data, content_type = self.server.thumbnail_payload(str(self.home), "/photo.jpg")
+        self.assertEqual(content_type, "image/jpeg")
+        self.assertTrue(data.startswith(b"\xff\xd8\xff"))
+        cached = list(self.server.THUMB_DIR.glob("*.jpg"))
+        self.assertEqual(len(cached), 1)
+        again, _ = self.server.thumbnail_payload(str(self.home), "/photo.jpg")
+        self.assertEqual(again, data)
+
+        video = self.home / "clip.mp4"
+        subprocess.run(
+            [
+                shutil.which("ffmpeg"),
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=320x240:rate=10",
+                "-t",
+                "2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-y",
+                str(video),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        frame, frame_type = self.server.thumbnail_payload(str(self.home), "/clip.mp4")
+        self.assertEqual(frame_type, "image/jpeg")
+        self.assertTrue(frame.startswith(b"\xff\xd8\xff"))
+
+        with self.assertRaises(self.server.ApiError):
+            self.server.thumbnail_payload(str(self.home), "/Documents/note.txt")
+
     @unittest.skipUnless(
         shutil.which("ffmpeg") and shutil.which("ffprobe"),
         "ffmpeg and ffprobe are not installed",

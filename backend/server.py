@@ -42,7 +42,7 @@ except json.JSONDecodeError:
 PLATFORM = platform.system()
 IS_WINDOWS = PLATFORM == "Windows"
 IS_MACOS = PLATFORM == "Darwin"
-VERSION = "0.1.0"
+VERSION = "0.2.5"
 CHUNK = 256 * 1024
 MAX_ENTRIES = 5000
 MAX_ARCHIVE_FILES = 20000
@@ -72,6 +72,20 @@ HLS_MAX = 10
 HLS_SEGMENT_SECONDS = 4.0
 HLS_SEGMENT_SEM = threading.BoundedSemaphore(2)
 TRANSCODE_SEM = threading.BoundedSemaphore(2)
+THUMB_DIR = DATA_DIR / "thumbs"
+THUMB_LOCK = threading.Lock()
+THUMB_SEM = threading.BoundedSemaphore(3)
+THUMB_MAX_EDGE = 256
+THUMB_MAX_FILES = 2000
+THUMB_MAX_BYTES = 96 * 1024 * 1024
+THUMB_TTL_SECONDS = 14 * 24 * 60 * 60
+THUMB_CLEANUP_INTERVAL = 60 * 60
+THUMB_RAW_MAX_BYTES = 24 * 1024 * 1024
+THUMB_FILTER = (
+    f"scale='min({THUMB_MAX_EDGE},iw)':'min({THUMB_MAX_EDGE},ih)'"
+    ":force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2"
+)
+_thumb_last_cleanup = 0.0
 MAX_WS_FRAME = 4 * 1024 * 1024
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -89,6 +103,34 @@ IMAGE_EXTENSIONS = {
     ".tif",
     ".tiff",
     ".webp",
+}
+BROWSER_IMAGE_EXTENSIONS = {
+    ".avif",
+    ".bmp",
+    ".gif",
+    ".ico",
+    ".jpeg",
+    ".jpg",
+    ".png",
+    ".svg",
+    ".webp",
+}
+VIDEO_EXTENSIONS = {
+    ".3gp",
+    ".avi",
+    ".flv",
+    ".m2ts",
+    ".m4v",
+    ".mkv",
+    ".mov",
+    ".mp4",
+    ".mpeg",
+    ".mpg",
+    ".ogm",
+    ".ogv",
+    ".ts",
+    ".webm",
+    ".wmv",
 }
 IMAGE_MIME_BY_EXTENSION = {
     ".avif": "image/avif",
@@ -436,6 +478,18 @@ def collect_archive(root_raw: str, paths: list[str]) -> tuple[list[tuple[str, st
     return entries, total
 
 
+def is_image_file(real: str, guessed: str = "") -> bool:
+    extension = os.path.splitext(real)[1].lower()
+    mime = guessed or mimetypes.guess_type(real)[0] or ""
+    return mime.startswith("image/") or extension in IMAGE_EXTENSIONS
+
+
+def is_video_file(real: str, guessed: str = "") -> bool:
+    extension = os.path.splitext(real)[1].lower()
+    mime = guessed or mimetypes.guess_type(real)[0] or ""
+    return mime.startswith("video/") or extension in VIDEO_EXTENSIONS
+
+
 def preview_payload(root_raw: str, virtual: str) -> dict:
     _, real, _ = resolve_path(root_raw, virtual)
     if not os.path.isfile(real):
@@ -443,7 +497,7 @@ def preview_payload(root_raw: str, virtual: str) -> dict:
     size = os.path.getsize(real)
     extension = os.path.splitext(real)[1].lower()
     guessed = mimetypes.guess_type(real)[0] or "application/octet-stream"
-    is_image = guessed.startswith("image/") or extension in IMAGE_EXTENSIONS
+    is_image = is_image_file(real, guessed)
     if is_image:
         content_type = guessed if guessed.startswith("image/") else IMAGE_MIME_BY_EXTENSION.get(
             extension, "application/octet-stream"
@@ -489,6 +543,181 @@ def preview_payload(root_raw: str, virtual: str) -> dict:
         "text": decode_text(raw),
         "truncated": truncated,
     }
+
+
+def _thumb_cache_path(real: str) -> Path:
+    stat = os.stat(real)
+    key = f"{real}\x00{stat.st_size}\x00{stat.st_mtime_ns}".encode("utf-8", "replace")
+    return THUMB_DIR / (hashlib.sha1(key).hexdigest() + ".jpg")
+
+
+def _thumb_cleanup(now: Optional[float] = None) -> None:
+    """Keep the thumbnail cache bounded. Oldest files go first."""
+    current = time.time() if now is None else now
+    try:
+        children = list(THUMB_DIR.iterdir())
+    except OSError:
+        return
+    entries: list[tuple[float, int, Path]] = []
+    for child in children:
+        try:
+            if not child.is_file():
+                continue
+            stat = child.stat()
+        except OSError:
+            continue
+        if child.name.startswith(".") and current - stat.st_mtime < 3600:
+            # A generation is probably in progress.
+            continue
+        entries.append((stat.st_mtime, stat.st_size, child))
+    entries.sort(key=lambda item: item[0])
+    total = sum(size for _, size, _ in entries)
+    index = 0
+    while index < len(entries):
+        mtime, size, path = entries[index]
+        over_count = len(entries) - index > THUMB_MAX_FILES
+        over_size = total > THUMB_MAX_BYTES
+        expired = current - mtime > THUMB_TTL_SECONDS
+        if not (over_count or over_size or expired):
+            break
+        try:
+            path.unlink()
+            total -= size
+        except OSError:
+            pass
+        index += 1
+
+
+def _thumb_maybe_cleanup(force: bool = False) -> None:
+    global _thumb_last_cleanup
+    now = time.time()
+    with THUMB_LOCK:
+        if not force and now - _thumb_last_cleanup < THUMB_CLEANUP_INTERVAL:
+            return
+        _thumb_last_cleanup = now
+    _thumb_cleanup(now)
+
+
+def _raw_image_payload(real: str, guessed: str) -> Optional[tuple[bytes, str]]:
+    extension = os.path.splitext(real)[1].lower()
+    if extension == ".svg":
+        content_type = "image/svg+xml"
+    elif extension in BROWSER_IMAGE_EXTENSIONS:
+        content_type = (
+            guessed if guessed.startswith("image/") and guessed != "application/octet-stream"
+            else IMAGE_MIME_BY_EXTENSION.get(extension, "application/octet-stream")
+        )
+    else:
+        return None
+    try:
+        if os.path.getsize(real) > THUMB_RAW_MAX_BYTES:
+            return None
+        with open(real, "rb") as handle:
+            return handle.read(THUMB_RAW_MAX_BYTES + 1), content_type
+    except OSError:
+        return None
+
+
+def _thumb_generate(real: str, target: Path, is_video: bool) -> bool:
+    tmp = target.with_name(
+        f".{target.name}.{os.getpid()}.{threading.get_ident()}.part"
+    )
+    # One decode thread per thumbnail keeps a scroll through a photo or video
+    # folder from competing with interactive work on the rest of the machine.
+    args = [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1", "-y"]
+    if is_video:
+        args += ["-ss", "1"]
+    args += [
+        "-i", os.path.realpath(real),
+        "-map", "0:v:0",
+        "-frames:v", "1",
+        "-an", "-sn", "-dn",
+        "-vf", THUMB_FILTER,
+        "-q:v", "5",
+        "-f", "mjpeg", str(tmp),
+    ]
+    attempts = [args]
+    if is_video:
+        seek = args.index("-ss")
+        attempts.append(args[:seek] + args[seek + 2:])
+    try:
+        for attempt in attempts:
+            try:
+                result = subprocess.run(
+                    attempt,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    timeout=30,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            try:
+                if result.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 0:
+                    tmp.replace(target)
+                    return True
+            except OSError:
+                pass
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        return False
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def thumbnail_payload(root_raw: str, virtual: str) -> tuple[bytes, str]:
+    """Best-effort edge-sized thumbnail for an image or video frame."""
+    _, real, _ = resolve_path(root_raw, virtual)
+    if not os.path.isfile(real):
+        raise ApiError(400, "not a regular file")
+    extension = os.path.splitext(real)[1].lower()
+    guessed = mimetypes.guess_type(real)[0] or ""
+    image = is_image_file(real, guessed)
+    video = is_video_file(real, guessed)
+    if not image and not video:
+        raise ApiError(400, "thumbnails are only available for images and videos")
+    if image and (extension == ".svg" or not FFMPEG):
+        raw = _raw_image_payload(real, guessed)
+        if raw is not None:
+            return raw
+        raise ApiError(415, "no thumbnail is available for this file")
+    if not FFMPEG:
+        raise ApiError(415, "video thumbnails need ffmpeg")
+    try:
+        target = _thumb_cache_path(real)
+    except OSError:
+        raise ApiError(404, "the file is not readable") from None
+    if target.is_file():
+        try:
+            os.utime(target, None)
+            return target.read_bytes(), "image/jpeg"
+        except OSError:
+            pass
+    THUMB_DIR.mkdir(parents=True, exist_ok=True)
+    _thumb_maybe_cleanup()
+    if not THUMB_SEM.acquire(timeout=12):
+        raw = _raw_image_payload(real, guessed) if image else None
+        if raw is not None:
+            return raw
+        raise ApiError(503, "the thumbnail queue is busy")
+    try:
+        if _thumb_generate(real, target, video):
+            try:
+                return target.read_bytes(), "image/jpeg"
+            except OSError:
+                pass
+    finally:
+        THUMB_SEM.release()
+    raw = _raw_image_payload(real, guessed) if image else None
+    if raw is not None:
+        return raw
+    raise ApiError(422, "could not generate a thumbnail")
 
 
 def parse_range(value: str, size: int) -> tuple[int, int, bool]:
@@ -948,6 +1177,11 @@ class Handler(BaseHTTPRequestHandler):
                 root = (query.get("root") or [""])[0]
                 virtual = (query.get("path") or [""])[0]
                 return self.send_json(200, preview_payload(root, virtual))
+            if parsed.path == "/api/thumb":
+                root = (query.get("root") or [""])[0]
+                virtual = (query.get("path") or [""])[0]
+                data, content_type = thumbnail_payload(root, virtual)
+                return self.send_bytes(200, content_type, data)
             if parsed.path == "/api/hls":
                 root = (query.get("root") or [""])[0]
                 virtual = (query.get("path") or [""])[0]
@@ -1130,6 +1364,8 @@ def main() -> None:
     if HLS_DIR.is_dir():
         for child in HLS_DIR.iterdir():
             shutil.rmtree(child, ignore_errors=True)
+    THUMB_DIR.mkdir(parents=True, exist_ok=True)
+    _thumb_maybe_cleanup(force=True)
     server = ThreadingHTTPServer(("127.0.0.1", int(port_text)), Handler)
     server.daemon_threads = True
     print(f"files sidecar listening on 127.0.0.1:{port_text}", file=sys.stderr, flush=True)

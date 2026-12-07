@@ -70,6 +70,13 @@ pending.
 - **Options → Show hidden files** shows dotfiles. Protected paths (Orqella
   config/data, `.ssh`, `.gnupg`, Keychains, and similar credential stores) stay
   hidden unless `allow_protected` is enabled in the module settings.
+- List and grid views show best-effort thumbnails for images and videos. Rows
+  keep their file icon until a thumbnail arrives, and only entries near the
+  viewport are requested, so a large folder does not block the browser. Videos
+  and formats the browser cannot decode need `ffmpeg`; without it, web-safe
+  images are shown directly and other formats keep their icon. Thumbnails are
+  cached in `data/thumbs/` with a bounded size and age, and the page drops its
+  thumbnail URLs when you leave the folder.
 - If a folder or root cannot be listed, Files keeps the last successful
   directory on screen and shows a retry/dismiss notice. A saved location that
   no longer works falls back to the root on startup.
@@ -81,6 +88,10 @@ pending.
   to Files or opened in another app.
 - Tapping a file on mobile or double-clicking it on desktop opens the viewer:
   images display, video and audio stream with controls, and text shows inline.
+  When an image is open, **←/→** on a keyboard or a horizontal swipe on a touch
+  screen moves to the previous/next image in the folder, wrapping at the ends.
+  The viewer shows previous/next buttons and an image position count when the
+  folder contains more than one image.
   Markdown files render CommonMark/GFM — headings, lists, tables, task
   lists, quotes, code blocks, and safe links — with `react-markdown` and
   `remark-gfm`. Code text files are syntax-highlighted with
@@ -141,11 +152,16 @@ orqella module check .
 ## Architecture
 
 - `backend/server.py` is a loopback-only, module-token-authenticated HTTP
-  server. It exposes `/api/roots`, `/api/list`, and `/download`. It follows
-  `ORQELLA_HOST_HOME` because a sidecar's `HOME` is its module data directory.
+  server. It exposes `/api/roots`, `/api/list`, `/api/thumb`, and `/download`.
+  It follows `ORQELLA_HOST_HOME` because a sidecar's `HOME` is its module data
+  directory. `/api/thumb` generates a 256 px JPEG with ffmpeg and keeps a
+  bounded recent-file cache under `data/thumbs/`; every path goes through
+  `resolve_path`.
 - `ui/src/main.jsx` renders chonky2 and calls `/api/list` through
   `backend.request`. Downloads go through `download.prepare`; the daemon
-  streams the sidecar response and the shell starts the save.
+  streams the sidecar response and the shell starts the save. Thumbnails go
+  through the daemon's same-origin `media.capability` route so the page never
+  handles the sidecar token.
 - Roots are an application boundary, not a privilege boundary. Every path is
   resolved with `realpath` and checked against the root, and symlinks are
   disabled by default.

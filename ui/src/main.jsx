@@ -134,6 +134,9 @@ const TEXT_EXTENSIONS = new Set([
   ".sql", ".svelte", ".swift", ".toml", ".ts", ".tsv", ".tsx", ".txt",
   ".vue", ".xml", ".yaml", ".yml", ".zsh",
 ]);
+const BROWSER_IMAGE_EXTENSIONS = new Set([
+  ".avif", ".bmp", ".gif", ".ico", ".jpeg", ".jpg", ".png", ".svg", ".webp",
+]);
 
 function extensionOf(name) {
   const value = String(name || "");
@@ -505,8 +508,16 @@ function FilesApp({ context }) {
   const toastTimer = useRef(null);
   const mediaPrefix = useRef("");
   const mediaPrefixPromise = useRef(null);
+  const thumbsUnavailable = useRef(false);
+  const thumbUrlCache = useRef(new Map());
+  const thumbPending = useRef(new Map());
+  const thumbGeneration = useRef(0);
+  const locationRef = useRef({ root: "", path: "" });
   const previewRef = useRef(null);
+  const previewRequest = useRef(0);
+  const swipeStart = useRef(null);
   const stageRef = useRef(null);
+  const browserRef = useRef(null);
   const roots = useMemo(
     () => mergeRoots(serverRoots, customRoots),
     [serverRoots, customRoots],
@@ -571,6 +582,15 @@ function FilesApp({ context }) {
       const result = await api(`/api/list?${query}`);
       if (generationId !== generation.current) return false;
       const resolvedPath = result.path || nextPath || "/";
+      const previous = locationRef.current;
+      locationRef.current = { root: nextRoot, path: resolvedPath };
+      if (previous.root !== nextRoot || previous.path !== resolvedPath) {
+        // Thumbnail URLs belong to the folder that produced them. Drop them
+        // when the folder changes so nothing outlives the open directory.
+        thumbGeneration.current += 1;
+        thumbUrlCache.current.clear();
+        thumbPending.current.clear();
+      }
       setRoot(nextRoot);
       setPath(resolvedPath);
       setHidden(Boolean(nextHidden));
@@ -795,31 +815,34 @@ function FilesApp({ context }) {
     return modes;
   }, [capabilities, context, isDesktop]);
 
-  const startVideo = useCallback(async (file, query, tried = []) => {
+  const startVideo = useCallback(async (file, query, tried = [], requestId = 0) => {
     const base = {
       file,
       kind: "video",
       loading: false,
       content_type: file.mime || "",
       size: file.size,
+      request: requestId,
     };
+    const current = () => previewRequest.current === requestId;
     const attempted = new Set(tried);
     for (const mode of videoModes) {
       if (attempted.has(mode)) continue;
       try {
         if (mode === "mse") {
-          setPreview({ ...base, mode, tried: [...attempted, mode] });
+          if (current()) setPreview({ ...base, mode, tried: [...attempted, mode] });
           return;
         }
         const prepared = mode === "hls"
           ? await prepareHls(file, query)
           : await prepareDirect(file, query);
-        setPreview({ ...base, ...prepared, tried: [...attempted, mode] });
+        if (current()) setPreview({ ...base, ...prepared, tried: [...attempted, mode] });
         return;
       } catch (_) {
         attempted.add(mode);
       }
     }
+    if (!current()) return;
     setPreview({
       ...base,
       tried: [...attempted],
@@ -887,11 +910,13 @@ function FilesApp({ context }) {
       showToast("Symlinks and special files cannot be previewed.", true);
       return;
     }
+    const requestId = ++previewRequest.current;
+    const current = () => previewRequest.current === requestId;
     const kind = kindFor(file);
     const query = new URLSearchParams({ root, path: file.id });
     if (kind === "video") {
-      setPreview({ file, kind, loading: true });
-      await startVideo(file, query, []);
+      setPreview({ file, kind, loading: true, request: requestId });
+      await startVideo(file, query, [], requestId);
       return;
     }
     if (kind === "audio") {
@@ -900,25 +925,30 @@ function FilesApp({ context }) {
           file,
           kind,
           loading: false,
+          request: requestId,
           error: "Streaming is not available in this view. Download the file to play it.",
         });
         return;
       }
       try {
         const prefix = await ensureMediaPrefix();
+        if (!current()) return;
         setPreview({
           file,
           kind,
           loading: false,
+          request: requestId,
           mediaUrl: `${prefix}download?${query}`,
           content_type: file.mime || "",
           size: file.size,
         });
       } catch (audioError) {
+        if (!current()) return;
         setPreview({
           file,
           kind,
           loading: false,
+          request: requestId,
           error: `${errorText(audioError)} Download the file to play it.`,
         });
       }
@@ -927,10 +957,12 @@ function FilesApp({ context }) {
     if (kind === "image" && canUseMedia(context)) {
       try {
         const prefix = await ensureMediaPrefix();
+        if (!current()) return;
         setPreview({
           file,
           kind,
           loading: false,
+          request: requestId,
           mediaUrl: `${prefix}download?${query}`,
           content_type: file.mime || "",
           size: file.size,
@@ -940,25 +972,204 @@ function FilesApp({ context }) {
         // Fall back to the base64 preview below.
       }
     }
-    setPreview({ file, kind, loading: true });
+    setPreview({ file, kind, loading: true, request: requestId });
     try {
       const result = await api(`/api/preview?${query}`);
-      setPreview({ file, kind: result.kind || kind, loading: false, ...result });
+      if (!current()) return;
+      setPreview({ file, kind: result.kind || kind, loading: false, request: requestId, ...result });
     } catch (previewError) {
-      setPreview({ file, kind, loading: false, error: errorText(previewError) });
+      if (!current()) return;
+      setPreview({ file, kind, loading: false, request: requestId, error: errorText(previewError) });
     }
   }, [ensureMediaPrefix, root, showToast, startVideo]);
+
+  const closePreview = useCallback(() => {
+    previewRequest.current += 1;
+    setPreview(null);
+  }, []);
+
+  const imageFiles = useMemo(
+    () => files.filter(
+      (file) => !file.isDir
+        && file.kind !== "symlink"
+        && file.kind !== "other"
+        && kindFor(file) === "image",
+    ),
+    [files],
+  );
+
+  const imageIndex = useMemo(() => {
+    if (!preview || preview.kind !== "image") return -1;
+    return imageFiles.findIndex((file) => file.id === preview.file.id);
+  }, [imageFiles, preview]);
+
+  const navigateImage = useCallback((step) => {
+    if (imageFiles.length < 2) return;
+    const index = imageFiles.findIndex((file) => file.id === preview?.file?.id);
+    if (index < 0) return;
+    const next = imageFiles[(index + step + imageFiles.length) % imageFiles.length];
+    if (!next || next.id === preview?.file?.id) return;
+    openPreview(next);
+  }, [imageFiles, openPreview, preview]);
+
+  const canThumbnail = useCallback((file) => {
+    if (!file || file.isDir || file.kind === "symlink" || file.kind === "other") return false;
+    if (thumbsUnavailable.current || !canUseMedia(context)) return false;
+    const kind = kindFor(file);
+    if (kind === "image") {
+      return capabilities.ffmpeg || BROWSER_IMAGE_EXTENSIONS.has(extensionOf(file.name));
+    }
+    return kind === "video" && capabilities.ffmpeg;
+  }, [capabilities.ffmpeg, context]);
+
+  const resolveThumbnail = useCallback((file) => {
+    if (!canThumbnail(file)) return Promise.resolve(null);
+    const version = file.modDate instanceof Date ? file.modDate.getTime() : 0;
+    const key = `${root}\u0000${file.id}\u0000${version}\u0000${file.size ?? 0}`;
+    if (thumbUrlCache.current.has(key)) {
+      return Promise.resolve(thumbUrlCache.current.get(key));
+    }
+    if (thumbPending.current.has(key)) return thumbPending.current.get(key);
+    const generation = thumbGeneration.current;
+    const promise = ensureMediaPrefix().then((prefix) => {
+      const query = new URLSearchParams({ root, path: file.id });
+      if (file.modDate instanceof Date) {
+        query.set("v", `${version}-${file.size ?? 0}`);
+      }
+      const url = `${prefix}api/thumb?${query}`;
+      if (thumbGeneration.current === generation) thumbUrlCache.current.set(key, url);
+      return url;
+    }).catch(() => {
+      thumbsUnavailable.current = true;
+      if (thumbGeneration.current === generation) thumbUrlCache.current.set(key, null);
+      return null;
+    });
+    thumbPending.current.set(key, promise);
+    promise.then(() => {
+      if (thumbPending.current.get(key) === promise) thumbPending.current.delete(key);
+    });
+    return promise;
+  }, [canThumbnail, ensureMediaPrefix, root]);
+
+  // Chonky only renders entries near the viewport, so this runs for the rows
+  // being scrolled into view. A thumbnail is best effort: until the sidecar
+  // answers, the entry keeps its icon.
+  const thumbnailGenerator = useCallback(
+    (file) => (canThumbnail(file) ? resolveThumbnail(file) : null),
+    [canThumbnail, resolveThumbnail],
+  );
+
+  const fileByPath = useMemo(() => {
+    const map = new Map();
+    for (const file of files) map.set(file.id, file);
+    return map;
+  }, [files]);
+
+  // Chonky's desktop list view does not render thumbnails, only fixed-size
+  // type icons. Replace the icon inside visible rows once the best-effort
+  // thumbnail resolves. Rows are virtualised, so this also covers scrolling.
+  useEffect(() => {
+    const container = browserRef.current;
+    if (!container) return undefined;
+    let cancelled = false;
+
+    const attach = (row, url) => {
+      if (cancelled || !url || !row.isConnected) return;
+      const icon = row.querySelector(".chonky-listCellName .chonky-fileIcon");
+      if (!icon || icon.querySelector("img.files-list-thumb")) return;
+      const image = document.createElement("img");
+      image.className = "files-list-thumb";
+      image.alt = "";
+      image.draggable = false;
+      image.decoding = "async";
+      image.addEventListener("error", () => {
+        image.remove();
+        icon.classList.remove("files-has-list-thumb");
+        row.dataset.filesThumb = "failed";
+      }, { once: true });
+      image.src = url;
+      icon.classList.add("files-has-list-thumb");
+      icon.appendChild(image);
+    };
+
+    const scan = () => {
+      if (cancelled) return;
+      const rows = container.querySelectorAll(".chonky-listFileEntry[data-chonky-file-id]");
+      for (const row of rows) {
+        const path = row.getAttribute("data-chonky-file-id");
+        if (!path) continue;
+        const file = fileByPath.get(path);
+        const version = file?.modDate instanceof Date ? file.modDate.getTime() : 0;
+        const marker = `${root}\u0000${path}\u0000${version}\u0000${file?.size ?? 0}`;
+        if (row.dataset.filesThumbFor === marker) {
+          // React can re-render the icon cell after we append to it. Put the
+          // thumbnail back when that happens, without fetching it again.
+          if (
+            row.dataset.filesThumb === "done"
+            && file
+            && canThumbnail(file)
+            && !row.querySelector(".chonky-listCellName img.files-list-thumb")
+          ) {
+            resolveThumbnail(file).then((url) => {
+              if (url && row.dataset.filesThumbFor === marker) attach(row, url);
+            });
+          }
+          continue;
+        }
+        const previousIcon = row.querySelector(".chonky-listCellName .chonky-fileIcon");
+        previousIcon?.querySelector("img.files-list-thumb")?.remove();
+        previousIcon?.classList.remove("files-has-list-thumb");
+        row.dataset.filesThumbFor = marker;
+        if (!file || !canThumbnail(file)) {
+          row.dataset.filesThumb = "skip";
+          continue;
+        }
+        row.dataset.filesThumb = "pending";
+        resolveThumbnail(file).then((url) => {
+          if (cancelled || row.dataset.filesThumbFor !== marker) return;
+          row.dataset.filesThumb = url ? "done" : "none";
+          if (url) attach(row, url);
+        });
+      }
+    };
+
+    // MutationObserver batches DOM changes, so a direct scan is already
+    // coalesced. Avoid requestAnimationFrame here: background tabs never fire
+    // it, which would leave list thumbnails unloaded until the tab is focused.
+    const observer = new MutationObserver(scan);
+    observer.observe(container, { childList: true, subtree: true });
+    scan();
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [canThumbnail, fileByPath, resolveThumbnail]);
 
   const handleVideoError = useCallback(() => {
     const current = previewRef.current;
     if (!current || current.kind !== "video") return;
     const query = new URLSearchParams({ root, path: current.file.id });
-    startVideo(current.file, query, current.tried || [current.mode]);
+    startVideo(
+      current.file,
+      query,
+      current.tried || [current.mode],
+      current.request ?? previewRequest.current,
+    );
   }, [root, startVideo]);
 
   useEffect(() => {
     if (!preview) return undefined;
     const onKeyDown = (event) => {
+      if (
+        preview.kind === "image"
+        && (event.key === "ArrowLeft" || event.key === "ArrowRight")
+        && !event.altKey && !event.ctrlKey && !event.metaKey
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        navigateImage(event.key === "ArrowRight" ? 1 : -1);
+        return;
+      }
       if (event.key !== "Escape") return;
 
       // Escape first leaves fullscreen. Only a second Escape closes the
@@ -997,11 +1208,33 @@ function FilesApp({ context }) {
         return;
       }
 
-      setPreview(null);
+      closePreview();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [preview, requestFullscreenHost, shellFullscreen]);
+  }, [closePreview, navigateImage, preview, requestFullscreenHost, shellFullscreen]);
+
+  const onPreviewTouchStart = (event) => {
+    if (preview?.kind !== "image" || event.touches?.length !== 1) {
+      swipeStart.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    swipeStart.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+  };
+
+  const onPreviewTouchEnd = (event) => {
+    const start = swipeStart.current;
+    swipeStart.current = null;
+    if (!start || preview?.kind !== "image") return;
+    const touch = event.changedTouches?.[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    if (Date.now() - start.time > 1000) return;
+    navigateImage(dx < 0 ? 1 : -1);
+  };
 
   const onFileAction = useCallback((data) => {
     if (data.id === ChooseFolderAction.id) {
@@ -1096,7 +1329,7 @@ function FilesApp({ context }) {
         </div>
       ) : null}
 
-      <section className="files-browser" aria-busy={loading}>
+      <section className="files-browser" aria-busy={loading} ref={browserRef}>
         {error && !hasView.current ? (
           <div className="empty files-error">
             <p>{error}</p>
@@ -1151,6 +1384,7 @@ function FilesApp({ context }) {
             )}
             defaultFileViewActionId={defaultView}
             disableDefaultFileActions={[ChonkyActions.ToggleHiddenFiles.id]}
+            thumbnailGenerator={thumbnailGenerator}
             darkMode={darkMode}
             loading={loading}
           />
@@ -1161,7 +1395,7 @@ function FilesApp({ context }) {
         <div
           className={`files-preview-backdrop${shellFullscreen ? " is-shell-fullscreen" : ""}`}
           onClick={(event) => {
-            if (event.target === event.currentTarget) setPreview(null);
+            if (event.target === event.currentTarget) closePreview();
           }}
         >
           <section
@@ -1207,12 +1441,47 @@ function FilesApp({ context }) {
                 className="files-preview-control"
                 aria-label="Close preview"
                 title="Close"
-                onClick={() => setPreview(null)}
+                onClick={closePreview}
               >
                 ×
               </button>
             </div>
-            <div className={`files-preview-body${preview.kind === "text" ? " is-text" : ""}`}>
+            {preview.kind === "image" && imageIndex >= 0 && imageFiles.length > 1 ? (
+              <div className="files-preview-nav">
+                <button
+                  type="button"
+                  className="files-preview-nav-button"
+                  aria-label="Previous image"
+                  title="Previous image"
+                  onClick={() => navigateImage(-1)}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="m15 5-7 7 7 7" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className="files-preview-nav-button"
+                  aria-label="Next image"
+                  title="Next image"
+                  onClick={() => navigateImage(1)}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="m9 5 7 7-7 7" />
+                  </svg>
+                </button>
+              </div>
+            ) : null}
+            {preview.kind === "image" && imageIndex >= 0 && imageFiles.length > 1 ? (
+              <div className="files-preview-count" aria-live="polite">
+                {imageIndex + 1} / {imageFiles.length}
+              </div>
+            ) : null}
+            <div
+              className={`files-preview-body${preview.kind === "text" ? " is-text" : ""}${preview.kind === "image" ? " is-image" : ""}`}
+              onTouchStart={onPreviewTouchStart}
+              onTouchEnd={onPreviewTouchEnd}
+            >
               {preview.loading ? (
                 <div className="files-preview-loading" role="status" aria-live="polite">
                   <span className="files-preview-spinner" aria-hidden="true" />
@@ -1252,10 +1521,12 @@ function FilesApp({ context }) {
                 </div>
               ) : preview.kind === "image" && preview.mediaUrl ? (
                 <img
+                  key={preview.file.id}
                   src={preview.mediaUrl}
                   alt={preview.file.name}
+                  draggable={false}
                   onError={() => setPreview((current) => (
-                    current
+                    current && current.file.id === preview.file.id
                       ? {
                         ...current,
                         error: "This image could not be loaded. Download it to open it locally.",
@@ -1265,10 +1536,12 @@ function FilesApp({ context }) {
                 />
               ) : preview.kind === "image" && preview.data ? (
                 <img
+                  key={preview.file.id}
                   src={`data:${preview.content_type};base64,${preview.data}`}
                   alt={preview.file.name}
+                  draggable={false}
                   onError={() => setPreview((current) => (
-                    current
+                    current && current.file.id === preview.file.id
                       ? {
                         ...current,
                         kind: "none",

@@ -262,6 +262,63 @@ body {
   object-fit: contain;
 }
 
+.files-preview-body.is-image {
+  touch-action: pan-y;
+}
+
+.files-preview-nav {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  pointer-events: none;
+}
+
+.files-preview-nav-button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba(255, 255, 255, .22);
+  border-radius: 999px;
+  background: rgba(10, 10, 14, .62);
+  color: #fff;
+  cursor: pointer;
+  opacity: .72;
+  pointer-events: auto;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.files-preview-nav-button:hover,
+.files-preview-nav-button:focus-visible {
+  opacity: 1;
+  background: rgba(10, 10, 14, .82);
+}
+
+.files-preview-nav-button svg {
+  width: 22px;
+  height: 22px;
+}
+
+.files-preview-count {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(10, 10, 14, .62);
+  color: rgba(255, 255, 255, .85);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
 .files-preview-media {
   display: block;
   width: 100%;
@@ -646,6 +703,23 @@ body {
   overflow: hidden;
 }
 
+.files-browser .chonky-listFileEntry .chonky-fileIcon.files-has-list-thumb {
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--bg-soft);
+}
+
+.files-browser .chonky-listFileEntry .chonky-fileIcon.files-has-list-thumb > svg {
+  display: none;
+}
+
+.files-browser .chonky-listFileEntry .chonky-fileIcon img.files-list-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 @media (max-width: 720px) {
   .files-toolbar-root {
     max-width: 150px;
@@ -678,6 +752,16 @@ body {
 
   .files-preview-body > pre {
     padding: 56px 16px 20px;
+  }
+
+  .files-preview-nav {
+    padding: 0 6px;
+  }
+
+  .files-preview-nav-button {
+    width: 40px;
+    height: 40px;
+    opacity: .55;
   }
 
   .files-markdown {
