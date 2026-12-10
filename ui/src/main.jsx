@@ -503,6 +503,7 @@ function FilesApp({ context }) {
   const [preview, setPreview] = useState(null);
   const [shellFullscreen, setShellFullscreen] = useState(false);
   const [capabilities, setCapabilities] = useState({ ffmpeg: false, hls: false });
+  const [thumbsReady, setThumbsReady] = useState(false);
   const generation = useRef(0);
   const hasView = useRef(false);
   const toastTimer = useRef(null);
@@ -556,6 +557,31 @@ function FilesApp({ context }) {
 
   useEffect(() => () => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
+  }, []);
+
+  // Let the module paint and finish its first directory request before asking
+  // the sidecar for thumbnails. The delay keeps opening Files from competing
+  // with a burst of ffmpeg work on the first frame.
+  useEffect(() => {
+    let cancelled = false;
+    let idle = 0;
+    const enable = () => {
+      if (!cancelled) setThumbsReady(true);
+    };
+    const timer = setTimeout(() => {
+      if (typeof window.requestIdleCallback === "function") {
+        idle = window.requestIdleCallback(enable, { timeout: 1200 });
+      } else {
+        enable();
+      }
+    }, 700);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      if (idle && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idle);
+      }
+    };
   }, []);
 
   const saveRoots = useCallback((items) => {
@@ -1014,13 +1040,13 @@ function FilesApp({ context }) {
 
   const canThumbnail = useCallback((file) => {
     if (!file || file.isDir || file.kind === "symlink" || file.kind === "other") return false;
-    if (thumbsUnavailable.current || !canUseMedia(context)) return false;
+    if (!thumbsReady || thumbsUnavailable.current || !canUseMedia(context)) return false;
     const kind = kindFor(file);
     if (kind === "image") {
       return capabilities.ffmpeg || BROWSER_IMAGE_EXTENSIONS.has(extensionOf(file.name));
     }
     return kind === "video" && capabilities.ffmpeg;
-  }, [capabilities.ffmpeg, context]);
+  }, [capabilities.ffmpeg, context, thumbsReady]);
 
   const resolveThumbnail = useCallback((file) => {
     if (!canThumbnail(file)) return Promise.resolve(null);

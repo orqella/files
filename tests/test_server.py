@@ -49,6 +49,16 @@ class FilesServerTests(unittest.TestCase):
         self.assertEqual(documents["entries"][0]["mime"], "text/plain")
         self.assertEqual(documents["parent"], "/")
 
+    def test_large_directory_stops_at_entry_limit(self):
+        big = self.home / "big"
+        big.mkdir()
+        for index in range(20):
+            (big / f"file-{index:02d}.txt").write_text("x")
+        self.server.MAX_ENTRIES = 3
+        listing = self.server.list_directory(str(self.home), "/big", False)
+        self.assertTrue(listing["truncated"])
+        self.assertEqual(len(listing["entries"]), 3)
+
     def test_hides_dotfiles_by_default(self):
         (self.home / ".hidden").write_text("x")
         names = [entry["name"] for entry in self.server.list_directory(str(self.home), "/", False)["entries"]]

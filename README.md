@@ -72,11 +72,16 @@ pending.
   hidden unless `allow_protected` is enabled in the module settings.
 - List and grid views show best-effort thumbnails for images and videos. Rows
   keep their file icon until a thumbnail arrives, and only entries near the
-  viewport are requested, so a large folder does not block the browser. Videos
-  and formats the browser cannot decode need `ffmpeg`; without it, web-safe
-  images are shown directly and other formats keep their icon. Thumbnails are
-  cached in `data/thumbs/` with a bounded size and age, and the page drops its
-  thumbnail URLs when you leave the folder.
+  viewport are requested, so a large folder does not block the browser.
+  Thumbnail work starts after the first listing paints; video frames are
+  extracted one at a time. Videos and formats the browser cannot decode need
+  `ffmpeg`; without it, web-safe images are shown directly and other formats
+  keep their icon. Thumbnails are cached in `data/thumbs/` with a bounded size
+  and age, and the page drops its thumbnail URLs when you leave the folder.
+- Folders are capped at 5,000 entries. The sidecar stops reading a folder once
+  the cap is reached instead of stat-ing every file, so opening directories
+  with tens of thousands of samples, screenshots, or media files stays
+  responsive and shows the truncation notice.
 - If a folder or root cannot be listed, Files keeps the last successful
   directory on screen and shows a retry/dismiss notice. A saved location that
   no longer works falls back to the root on startup.
@@ -156,7 +161,8 @@ orqella module check .
   It follows `ORQELLA_HOST_HOME` because a sidecar's `HOME` is its module data
   directory. `/api/thumb` generates a 256 px JPEG with ffmpeg and keeps a
   bounded recent-file cache under `data/thumbs/`; every path goes through
-  `resolve_path`.
+  `resolve_path`. Listings stop at the 5,000-entry cap before stat-ing the rest
+  of a directory, and the protected-path check avoids a `realpath` per entry.
 - `ui/src/main.jsx` renders chonky2 and calls `/api/list` through
   `backend.request`. Downloads go through `download.prepare`; the daemon
   streams the sidecar response and the shell starts the save. Thumbnails go

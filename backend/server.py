@@ -42,7 +42,7 @@ except json.JSONDecodeError:
 PLATFORM = platform.system()
 IS_WINDOWS = PLATFORM == "Windows"
 IS_MACOS = PLATFORM == "Darwin"
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 CHUNK = 256 * 1024
 MAX_ENTRIES = 5000
 MAX_ARCHIVE_FILES = 20000
@@ -75,6 +75,7 @@ TRANSCODE_SEM = threading.BoundedSemaphore(2)
 THUMB_DIR = DATA_DIR / "thumbs"
 THUMB_LOCK = threading.Lock()
 THUMB_SEM = threading.BoundedSemaphore(3)
+THUMB_VIDEO_SEM = threading.BoundedSemaphore(1)
 THUMB_MAX_EDGE = 256
 THUMB_MAX_FILES = 2000
 THUMB_MAX_BYTES = 96 * 1024 * 1024
@@ -245,14 +246,27 @@ def protected_paths() -> list[str]:
 PROTECTED_PATHS = protected_paths()
 
 
-def is_protected(real_path: str) -> bool:
+def is_protected_path(path: str) -> bool:
+    """Cheap protected-path check for a path already inside a resolved root.
+
+    It deliberately does not call realpath: listing a folder can touch thousands
+    of entries, and resolving every entry against every protected prefix is slow
+    on network and removable filesystems. Symlink targets are checked with the
+    full resolver when they are followed.
+    """
     if ALLOW_PROTECTED:
         return False
-    target = os.path.normcase(os.path.realpath(real_path))
+    target = os.path.normcase(os.path.abspath(path))
     for protected in PROTECTED_PATHS:
         if target == protected or target.startswith(protected + os.sep):
             return True
     return False
+
+
+def is_protected(real_path: str) -> bool:
+    if ALLOW_PROTECTED:
+        return False
+    return is_protected_path(os.path.realpath(real_path))
 
 
 class ApiError(Exception):
@@ -328,8 +342,15 @@ def list_directory(root: str, virtual: str, show_hidden: bool) -> dict:
     if not os.path.isdir(real):
         raise ApiError(400, "not a directory")
     entries = []
+    truncated = False
     with os.scandir(real) as iterator:
         for entry in iterator:
+            if len(entries) > MAX_ENTRIES:
+                # Stop walking a very large directory once the browser has more
+                # than enough entries. The header still reports truncation, and
+                # the sidecar avoids stat-ing tens of thousands of files.
+                truncated = True
+                break
             name = entry.name
             if not show_hidden and name.startswith("."):
                 continue
@@ -351,7 +372,11 @@ def list_directory(root: str, virtual: str, show_hidden: bool) -> dict:
                             kind = "other"
                     except OSError:
                         kind = "other"
-            if is_protected(entry.path):
+            if link and FOLLOW_SYMLINKS:
+                protected = is_protected(entry.path)
+            else:
+                protected = is_protected_path(entry.path)
+            if protected:
                 continue
             try:
                 stat = entry.stat(follow_symlinks=FOLLOW_SYMLINKS or not link)
@@ -377,7 +402,8 @@ def list_directory(root: str, virtual: str, show_hidden: bool) -> dict:
                 }
             )
     entries.sort(key=lambda item: (not item["is_dir"], item["name"].casefold()))
-    truncated = len(entries) > MAX_ENTRIES
+    if len(entries) > MAX_ENTRIES:
+        truncated = True
     return {
         "root": root,
         "path": clean,
@@ -446,14 +472,14 @@ def collect_archive(root_raw: str, paths: list[str]) -> tuple[list[tuple[str, st
                     name
                     for name in dirnames
                     if not os.path.islink(os.path.join(dirpath, name))
-                    and not is_protected(os.path.join(dirpath, name))
+                    and not is_protected_path(os.path.join(dirpath, name))
                 ]
                 for name in dirnames:
                     path = os.path.join(dirpath, name)
                     entries.append((path, os.path.relpath(path, root), True))
                 for name in filenames:
                     path = os.path.join(dirpath, name)
-                    if os.path.islink(path) or is_protected(path):
+                    if os.path.islink(path) or is_protected_path(path):
                         continue
                     try:
                         stat = os.stat(path)
@@ -648,7 +674,7 @@ def _thumb_generate(real: str, target: Path, is_video: bool) -> bool:
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     stdin=subprocess.DEVNULL,
-                    timeout=30,
+                    timeout=15 if is_video else 30,
                     check=False,
                 )
             except (OSError, subprocess.TimeoutExpired):
@@ -701,7 +727,8 @@ def thumbnail_payload(root_raw: str, virtual: str) -> tuple[bytes, str]:
             pass
     THUMB_DIR.mkdir(parents=True, exist_ok=True)
     _thumb_maybe_cleanup()
-    if not THUMB_SEM.acquire(timeout=12):
+    semaphore = THUMB_VIDEO_SEM if video else THUMB_SEM
+    if not semaphore.acquire(timeout=4 if video else 12):
         raw = _raw_image_payload(real, guessed) if image else None
         if raw is not None:
             return raw
@@ -713,7 +740,7 @@ def thumbnail_payload(root_raw: str, virtual: str) -> tuple[bytes, str]:
             except OSError:
                 pass
     finally:
-        THUMB_SEM.release()
+        semaphore.release()
     raw = _raw_image_payload(real, guessed) if image else None
     if raw is not None:
         return raw

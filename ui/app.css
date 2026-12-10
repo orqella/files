@@ -768,3 +768,26 @@ body {
     padding: 56px 16px 20px;
   }
 }
+
+/* The desktop client marks its shared-memory WebKit transport and reduced
+   motion preferences here. Stop continuous animation so a large window does
+   not repaint for every spinner or thumbnail placeholder frame. */
+@media (prefers-reduced-motion: reduce) {
+  .files-page *,
+  .files-page *::before,
+  .files-page *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html[data-orqella-motion="reduce"] .files-page *,
+html[data-orqella-motion="reduce"] .files-page *::before,
+html[data-orqella-motion="reduce"] .files-page *::after {
+  animation-duration: .01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: .01ms !important;
+  scroll-behavior: auto !important;
+}
