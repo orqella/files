@@ -42,7 +42,7 @@ except json.JSONDecodeError:
 PLATFORM = platform.system()
 IS_WINDOWS = PLATFORM == "Windows"
 IS_MACOS = PLATFORM == "Darwin"
-VERSION = "0.2.6"
+VERSION = "0.2.7"
 CHUNK = 256 * 1024
 MAX_ENTRIES = 5000
 MAX_ARCHIVE_FILES = 20000
