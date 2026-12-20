@@ -21,6 +21,20 @@ the current folder, and download a file, a folder, or a multi-file selection.
 Folders and multi-selections are streamed as a zip. The module never writes,
 renames, or deletes files.
 
+## Switching machines
+
+On hosts supporting module instances, use the machine button above the
+browser to open another installation of Files. Install and authorize Files
+on each machine first. Each copy restores its own folder and preferences;
+switching never sends the current path, search or selection to the next one.
+Files does not request permission to list machines or read remote files.
+
+In Orqella Mobile choose **Add to Home Screen → Choose machines** to use one
+icon for several reviewed installations. Choose **Manage** there to change
+the set and approve the updated icon. The serving hub must be reachable.
+Single-machine icons stay single-machine. Downloads and the native folder
+picker are available in the full dashboard.
+
 ## Requirements
 
 - Orqella with the `downloads` host permission and `download.prepare` (the

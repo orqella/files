@@ -484,6 +484,18 @@ function VideoPreview({ file, root, wsPath, mode, src, onError }) {
 
 function FilesApp({ context }) {
   const node = NODE(context);
+  const [choosing, setChoosing] = useState(false);
+  const standalone = context?.standalone === true;
+  const chooseMachine = async () => {
+    setChoosing(true);
+    try {
+      await window.orqella.call("instances.pick", {});
+    } catch {
+      showToast("Could not switch machines. Check the connection and try again.", true);
+    } finally {
+      setChoosing(false);
+    }
+  };
   const config = context?.config || {};
   const darkMode = context?.theme === "dark";
   const client = context?.client || "browser";
@@ -1322,12 +1334,12 @@ function FilesApp({ context }) {
 
   const fileActions = useMemo(
     () => [
-      ChonkyActions.DownloadFiles,
+      ...standalone ? [] : [ChonkyActions.DownloadFiles],
       CopyPathAction,
-      ChooseFolderAction,
+      ...standalone ? [] : [ChooseFolderAction],
       HiddenFilesAction,
     ],
-    [HiddenFilesAction],
+    [HiddenFilesAction, standalone],
   );
   const folderChain = useMemo(
     () => chainFor(rootName, path),
@@ -1339,6 +1351,13 @@ function FilesApp({ context }) {
 
   return (
     <main className="files-page">
+      {context?.instances?.navigation === 1 && (
+        <button type="button" className="button files-machine" onClick={chooseMachine}
+          aria-haspopup="dialog" disabled={choosing || context.paused}
+          aria-label={`Choose machine, currently ${context.node.name}`}>
+          <span>{context.node.name}</span><span aria-hidden="true">▾</span>
+        </button>
+      )}
       {notice ? <p className="files-notice small">{notice}</p> : null}
 
       {error && hasView.current ? (
@@ -1448,7 +1467,7 @@ function FilesApp({ context }) {
                   </svg>
                 </button>
               ) : null}
-              <button
+              {!standalone && <button
                 type="button"
                 className="files-preview-control"
                 aria-label="Download file"
@@ -1461,7 +1480,7 @@ function FilesApp({ context }) {
                   <path d="m7 10 5 5 5-5" />
                   <path d="M5 21h14" />
                 </svg>
-              </button>
+              </button>}
               <button
                 type="button"
                 className="files-preview-control"
