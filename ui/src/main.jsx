@@ -1349,15 +1349,21 @@ function FilesApp({ context }) {
     ? ChonkyActions.EnableGridView.id
     : ChonkyActions.EnableListView.id;
 
+  const machine = context?.instances?.navigation === 1 && (
+    <button type="button" className="files-machine files-toolbar-root files-toolbar-root-select"
+      onClick={chooseMachine} aria-haspopup="dialog" disabled={choosing || context.paused}
+      title={context.node.name} aria-label={`Choose machine, currently ${context.node.name}`}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+        <rect x="2" y="3" width="20" height="14" rx="2" /><path d="M12 17v4M7 21h10" />
+      </svg>
+      <span>{choosing ? "Choosing…" : context.node.name}</span>
+    </button>
+  );
+
   return (
     <main className="files-page">
-      {context?.instances?.navigation === 1 && (
-        <button type="button" className="button files-machine" onClick={chooseMachine}
-          aria-haspopup="dialog" disabled={choosing || context.paused}
-          aria-label={`Choose machine, currently ${context.node.name}`}>
-          <span>{context.node.name}</span><span aria-hidden="true">▾</span>
-        </button>
-      )}
+      {error && !hasView.current && machine}
       {notice ? <p className="files-notice small">{notice}</p> : null}
 
       {error && hasView.current ? (
@@ -1400,22 +1406,25 @@ function FilesApp({ context }) {
             fileActions={fileActions}
             onFileAction={onFileAction}
             toolbarStart={(
-              <label className="files-toolbar-root">
-                <select
-                  className="files-toolbar-root-select"
-                  value={root}
-                  onChange={changeRoot}
-                  disabled={!roots.length}
-                  title={root}
-                  aria-label="Root folder"
-                >
-                  {roots.map((item) => (
-                    <option key={item.path} value={item.path} title={item.path}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div className="files-location">
+                {machine}
+                <label className="files-toolbar-root">
+                  <select
+                    className="files-toolbar-root-select"
+                    value={root}
+                    onChange={changeRoot}
+                    disabled={!roots.length}
+                    title={root}
+                    aria-label="Root folder"
+                  >
+                    {roots.map((item) => (
+                      <option key={item.path} value={item.path} title={item.path}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
             )}
             toolbarEnd={(
               <ToolbarButton
@@ -1631,5 +1640,8 @@ function FilesApp({ context }) {
 window.orqella.ready((context) => {
   const mount = document.getElementById("files-root");
   if (!mount) return;
-  createRoot(mount).render(<FilesApp context={context} />);
+  const root = createRoot(mount);
+  const render = next => root.render(<FilesApp context={next} />);
+  render(context);
+  window.orqella.onContext?.(render);
 });
