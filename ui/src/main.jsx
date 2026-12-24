@@ -499,6 +499,20 @@ function FilesApp({ context }) {
   const config = context?.config || {};
   const darkMode = context?.theme === "dark";
   const client = context?.client || "browser";
+  const computer = context?.node?.name || context?.module?.remote_node || "this computer";
+  const destination = client === "mobile" || client === "android" || client === "ios" ? "this phone or tablet" : "this device";
+  const grants = context?.module?.granted_permissions;
+  const downloadBlocked = standalone || (Array.isArray(grants) &&
+    (!grants.includes("backend") || !grants.includes("downloads")));
+  const downloadBusy = useRef(false);
+  const [transfer, setTransfer] = useState("");
+  const transferId = useRef(0);
+  useEffect(() => {
+    if ((!context?.paused && !downloadBlocked) || !downloadBusy.current) return;
+    transferId.current++;
+    downloadBusy.current = false;
+    setTransfer("Download unconfirmed. Check Downloads before retrying.");
+  }, [context?.paused, downloadBlocked]);
   const isDesktop = client === "desktop"
     || /WebKitGTK|Tauri/i.test(typeof navigator !== "undefined" ? navigator.userAgent || "" : "");
   const [serverRoots, setServerRoots] = useState([]);
@@ -758,6 +772,7 @@ function FilesApp({ context }) {
   };
 
   const download = useCallback(async (items) => {
+    if (downloadBusy.current || downloadBlocked || context?.paused) return;
     const selected = (items || []).filter(Boolean);
     if (!selected.length) return;
     if (selected.some((item) => item.kind === "symlink" || item.kind === "other")) {
@@ -779,18 +794,30 @@ function FilesApp({ context }) {
     } else {
       query.set("path", selected[0].id);
     }
-    setNotice("");
-    showToast(`Preparing ${name}…`);
+    downloadBusy.current = true;
+    const request = ++transferId.current;
+    const route = `From ${computer} → Downloads on ${destination}`;
+    const preparing = `${route} · Preparing ${archive ? "archive" : "file"}…`;
+    setTransfer(preparing);
+    showToast(preparing);
     try {
       const prepare = window.orqella.download
         ? window.orqella.download.bind(window.orqella)
         : (params) => window.orqella.call("download.prepare", params);
       const result = await prepare({ path: `/download?${query}`, filename: name });
-      showToast(`Downloading ${result?.filename || name}`);
+      if (request !== transferId.current) return;
+      const accepted = `${route} · Download request accepted for ${result?.filename || name}. Check the device for progress and completion.`;
+      setTransfer(accepted);
+      showToast(accepted);
     } catch (downloadError) {
-      showToast(errorText(downloadError), true);
+      if (request !== transferId.current) return;
+      const message = `${route} · Download unconfirmed. Check Downloads before retrying. ${errorText(downloadError)}`;
+      setTransfer(message);
+      showToast(message, true);
+    } finally {
+      if (request === transferId.current) downloadBusy.current = false;
     }
-  }, [config.archive_downloads, root, showToast]);
+  }, [config.archive_downloads, root, showToast, downloadBlocked, context?.paused, computer, destination]);
 
   const ensureMediaPrefix = useCallback(async () => {
     if (mediaPrefix.current) return mediaPrefix.current;
@@ -1334,12 +1361,12 @@ function FilesApp({ context }) {
 
   const fileActions = useMemo(
     () => [
-      ...standalone ? [] : [ChonkyActions.DownloadFiles],
+      ...downloadBlocked ? [] : [ChonkyActions.DownloadFiles],
       CopyPathAction,
       ...standalone ? [] : [ChooseFolderAction],
       HiddenFilesAction,
     ],
-    [HiddenFilesAction, standalone],
+    [HiddenFilesAction, standalone, downloadBlocked],
   );
   const folderChain = useMemo(
     () => chainFor(rootName, path),
@@ -1363,6 +1390,17 @@ function FilesApp({ context }) {
 
   return (
     <main className="files-page">
+      <div className="files-scope small">
+        <details>
+          <summary>Read-only browser · {computer} · Access &amp; downloads</summary>
+          <p>The helper runs as your OS user outside the file sandbox. It can access files beyond the folder shown. Only allow a helper you trust.</p>
+          <p>From {computer} → Downloads on {destination}. For very large files use the desktop or mobile app. Folder and multiple selections require archive downloads.</p>
+        </details>
+        {standalone ? <p>Downloads unavailable from this icon. In the regular dashboard, open Files on {computer} → {rootName}{path}.</p>
+          : downloadBlocked ? <p>Review Files helper and download access in Hub settings → Apps on {computer}.</p> : null}
+        {context?.paused && <p role="status">Connection paused. Check Downloads before retrying.</p>}
+        {transfer && <p role="status">{transfer}</p>}
+      </div>
       {error && !hasView.current && machine}
       {notice ? <p className="files-notice small">{notice}</p> : null}
 
@@ -1476,13 +1514,13 @@ function FilesApp({ context }) {
                   </svg>
                 </button>
               ) : null}
-              {!standalone && <button
+              {!downloadBlocked && <button
                 type="button"
                 className="files-preview-control"
                 aria-label="Download file"
                 title="Download"
                 onClick={() => download([preview.file])}
-                disabled={preview.loading}
+                disabled={preview.loading || context?.paused || downloadBusy.current}
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M12 3v12" />
@@ -1641,7 +1679,14 @@ window.orqella.ready((context) => {
   const mount = document.getElementById("files-root");
   if (!mount) return;
   const root = createRoot(mount);
-  const render = next => root.render(<FilesApp context={next} />);
+  const render = next => {
+    const grants = next.module?.granted_permissions;
+    if (Array.isArray(grants) && !grants.includes("backend")) {
+      root.render(<p role="status">Files access is off. Review the helper in Settings → Apps on {next.node?.name || "this computer"}.</p>);
+      return;
+    }
+    root.render(<FilesApp context={next} />);
+  };
   render(context);
   window.orqella.onContext?.(render);
 });

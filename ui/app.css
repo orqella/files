@@ -25,6 +25,18 @@ body {
   padding: 18px 20px 16px;
 }
 
+.files-scope {
+  overflow-wrap: anywhere;
+  max-height: 28dvh;
+  overflow: auto;
+  flex: none;
+}
+.files-scope p { margin: 4px 0; }
+.files-scope summary { cursor: pointer; min-height: 24px; }
+@media (pointer: coarse) {
+  .files-scope summary { min-height: 44px; }
+}
+
 .files-location {
   display: flex;
   align-items: center;
