@@ -6,8 +6,7 @@ Branch: `platform-demulsification` · PR target: `main`
 [Full plan](https://github.com/orqella/orqella/blob/platform-demulsification/docs/platform-demulsification/PLAN.md)
 
 This is the long-running research, prototyping, development, integration and
-completion branch for this repository. Status: prepared; awaiting the owner's
-implementation `/goal`.
+completion branch for this repository. Status: implementation in progress.
 
 ## Responsibilities
 
@@ -28,3 +27,21 @@ and view; do not replay private paths on another target.
 Test launcher closure, route interruptions, renderer loss, target changes and
 unsupported older hosts. Coordinate with Core/Kit/Focus and preserve the
 module's existing path-validation and read-only contracts.
+
+## Device-local location recovery
+
+`files.view` now checkpoints the exact root/folder, hidden-file preference,
+preview reference and uncertain download state. Recovery reads the same folder
+or retains its failure for Retry; it never falls back to a different root.
+Reopening the preview is explicit so media/transcoding does not restart during
+recovery. Download intent is checkpointed before the request, never replayed.
+“I've checked Downloads” acknowledges uncertainty without starting a transfer.
+
+Validation passed: 13 backend tests, 13 JS unit tests, 3 Chromium UI journeys,
+module validation and the production bundle build. A packaged-Kit/real-daemon
+journey verifies exact folder/preview restoration after an interrupted download,
+with one download request total across reload. Core's Surface Host now correctly
+uses full-session context rather than the restricted standalone-icon marker.
+
+Selection/scroll restoration, native ownership, durable scoped renewal and
+physical-device acceptance remain open.

@@ -35,6 +35,14 @@ the set and approve the updated icon. The serving hub must be reachable.
 Single-machine icons stay single-machine. Downloads and the native folder
 picker are available in the full dashboard.
 
+## Device-local recovery
+
+On a recovery-capable host, Files checkpoints the current folder, hidden-file
+preference and preview reference on this device. Reload returns to that exact
+folder; an unavailable location offers Retry. **Reopen saved preview** resumes
+the preview explicitly. Interrupted downloads remain marked unconfirmed until
+you check Downloads; restoration never repeats a transfer.
+
 ## Requirements
 
 - Orqella with the `downloads` host permission and `download.prepare` (the

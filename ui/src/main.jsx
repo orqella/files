@@ -4,6 +4,7 @@ import { ChonkyActions, ChonkyIconName, FullFileBrowser, ToolbarButton, defineFi
 import { isMarkdownFile, MarkdownPreview } from "./markdown.js";
 import { CodePreview } from "./highlight.js";
 import { fileSystemPath } from "./paths.js";
+import { openViewRecovery } from "./recovery.js";
 
 const CopyPathAction = defineFileAction({
   id: "files.copy-path",
@@ -482,7 +483,7 @@ function VideoPreview({ file, root, wsPath, mode, src, onError }) {
   );
 }
 
-function FilesApp({ context }) {
+function FilesApp({ context, recovery }) {
   const node = NODE(context);
   const [choosing, setChoosing] = useState(false);
   const standalone = context?.standalone === true;
@@ -505,7 +506,10 @@ function FilesApp({ context }) {
   const downloadBlocked = standalone || (Array.isArray(grants) &&
     (!grants.includes("backend") || !grants.includes("downloads")));
   const downloadBusy = useRef(false);
-  const [transfer, setTransfer] = useState("");
+  const [transfer, setTransfer] = useState(recovery?.initial?.downloadUncertain
+    ? "Download unconfirmed. Check Downloads before retrying." : "");
+  const [recoveryError, setRecoveryError] = useState(recovery?.error || "");
+  const [savedPreview, setSavedPreview] = useState(recovery?.initial?.preview || null);
   const transferId = useRef(0);
   useEffect(() => {
     if ((!context?.paused && !downloadBlocked) || !downloadBusy.current) return;
@@ -575,6 +579,14 @@ function FilesApp({ context }) {
     previewRef.current = preview;
   }, [preview]);
 
+  useEffect(() => {
+    if (!hasView.current || !root) return;
+    void recovery?.save?.({
+      root, path, hidden, preview: preview?.file?.id || savedPreview,
+      downloadUncertain: downloadBusy.current || transfer.includes("Download unconfirmed"),
+    }, setRecoveryError);
+  }, [root, path, hidden, preview?.file?.id, savedPreview, transfer, recovery]);
+
   const showToast = useCallback((message, bad = false) => {
     setToast({ message, bad });
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -637,6 +649,7 @@ function FilesApp({ context }) {
       const previous = locationRef.current;
       locationRef.current = { root: nextRoot, path: resolvedPath };
       if (previous.root !== nextRoot || previous.path !== resolvedPath) {
+        if (previous.root) setSavedPreview(null);
         // Thumbnail URLs belong to the folder that produced them. Drop them
         // when the folder changes so nothing outlives the open directory.
         thumbGeneration.current += 1;
@@ -687,16 +700,16 @@ function FilesApp({ context }) {
         });
         setServerRoots(status.roots || []);
         const savedRoots = await storage.get(`${ROOTS_PREFIX}${node}`).catch(() => null);
-        const savedPrefs = await storage.get(`${PREFS_PREFIX}${node}`).catch(() => null);
+        const savedPrefs = recovery?.initial || await storage.get(`${PREFS_PREFIX}${node}`).catch(() => null);
         if (!alive) return;
         const custom = Array.isArray(savedRoots)
           ? savedRoots.filter((item) => item && typeof item.path === "string")
           : [];
         setCustomRoots(custom);
         const merged = mergeRoots(status.roots || [], custom);
-        const wanted = savedPrefs?.root && merged.some((item) => item.path === savedPrefs.root)
+        const wanted = recovery?.initial?.root || (savedPrefs?.root && merged.some((item) => item.path === savedPrefs.root)
           ? savedPrefs.root
-          : merged[0]?.path || "";
+          : merged[0]?.path || "");
         const wantedPath = typeof savedPrefs?.path === "string" ? savedPrefs.path : "/";
         const wantedHidden = Boolean(savedPrefs?.hidden);
         if (!wanted) {
@@ -706,6 +719,7 @@ function FilesApp({ context }) {
         }
         let opened = await loadWith(wanted, wantedPath, wantedHidden);
         if (!alive) return;
+        if (recovery?.initial) return; // Keep the exact attempted location on failure.
         if (!opened && wantedPath !== "/") {
           const fallback = await loadWith(wanted, "/", wantedHidden);
           if (!alive) return;
@@ -730,7 +744,7 @@ function FilesApp({ context }) {
     return () => {
       alive = false;
     };
-  }, [loadWith, node, showToast]);
+  }, [loadWith, node, showToast, recovery]);
 
   const changeRoot = (event) => {
     const nextRoot = event.target.value;
@@ -801,6 +815,11 @@ function FilesApp({ context }) {
     setTransfer(preparing);
     showToast(preparing);
     try {
+      await recovery?.save?.({
+        root, path, hidden, preview: previewRef.current?.file?.id || savedPreview,
+        downloadUncertain: true,
+      }, setRecoveryError);
+      if (request !== transferId.current) return;
       const prepare = window.orqella.download
         ? window.orqella.download.bind(window.orqella)
         : (params) => window.orqella.call("download.prepare", params);
@@ -817,7 +836,7 @@ function FilesApp({ context }) {
     } finally {
       if (request === transferId.current) downloadBusy.current = false;
     }
-  }, [config.archive_downloads, root, showToast, downloadBlocked, context?.paused, computer, destination]);
+  }, [config.archive_downloads, root, path, hidden, savedPreview, recovery, showToast, downloadBlocked, context?.paused, computer, destination]);
 
   const ensureMediaPrefix = useCallback(async () => {
     if (mediaPrefix.current) return mediaPrefix.current;
@@ -1400,7 +1419,21 @@ function FilesApp({ context }) {
           : downloadBlocked ? <p>Review Files helper and download access in Hub settings → Apps on {computer}.</p> : null}
         {context?.paused && <p role="status">Connection paused. Check Downloads before retrying.</p>}
         {transfer && <p role="status">{transfer}</p>}
+        {!downloadBusy.current && transfer.includes("Download unconfirmed") &&
+          <button type="button" className="button ghost small-button" onClick={() => setTransfer("")}>
+            I've checked Downloads
+          </button>}
+        {recoveryError && <p role="status">{recoveryError}</p>}
       </div>
+      {savedPreview && !loading && !error && <div className="files-notice">
+        <span>Saved preview: {savedPreview}</span>
+        <button type="button" className="button ghost small-button" disabled={context?.paused ||
+          !files.some(file => file.id === savedPreview && !file.isDir)} onClick={() => {
+          const file = files.find(file => file.id === savedPreview);
+          if (file) { setSavedPreview(null); openPreview(file); }
+        }}>Reopen saved preview</button>
+        <button type="button" className="button ghost small-button" onClick={() => setSavedPreview(null)}>Dismiss</button>
+      </div>}
       {error && !hasView.current && machine}
       {notice ? <p className="files-notice small">{notice}</p> : null}
 
@@ -1675,18 +1708,24 @@ function FilesApp({ context }) {
   );
 }
 
-window.orqella.ready((context) => {
+window.orqella.ready(async (context) => {
   const mount = document.getElementById("files-root");
   if (!mount) return;
   const root = createRoot(mount);
+  let latest = context, recovery, mounted = false;
   const render = next => {
     const grants = next.module?.granted_permissions;
     if (Array.isArray(grants) && !grants.includes("backend")) {
       root.render(<p role="status">Files access is off. Review the helper in Settings → Apps on {next.node?.name || "this computer"}.</p>);
       return;
     }
-    root.render(<FilesApp context={next} />);
+    root.render(<FilesApp context={next} recovery={recovery} />);
   };
-  render(context);
-  window.orqella.onContext?.(render);
+  window.orqella.onContext?.(next => {
+    latest = next;
+    if (mounted) render(next);
+  });
+  recovery = await openViewRecovery(context);
+  mounted = true;
+  render(latest);
 });
