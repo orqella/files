@@ -43,5 +43,14 @@ journey verifies exact folder/preview restoration after an interrupted download,
 with one download request total across reload. Core's Surface Host now correctly
 uses full-session context rather than the restricted standalone-icon marker.
 
-Selection/scroll restoration, native ownership, durable scoped renewal and
+Selection and virtual-list/grid position are now checkpointed with the view
+mode. Restoration waits for the virtual list, filters selection against the
+verified directory contents, and clears it when changing roots/folders.
+Consecutive reloads retain selection/scroll without opening a preview or
+starting a transfer. Missing selected files are not replaced with namesakes.
+
+Follow-up validation: production bundle and module check passed; 13 backend
+and 13 JS unit tests passed. Four UI journeys passed, including selection,
+scroll and cross-root clearing; the separate real-daemon recovery/no-replay
+journey also passed. Native ownership, durable scoped renewal and
 physical-device acceptance remain open.

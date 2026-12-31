@@ -7,7 +7,11 @@ export async function openViewRecovery(context) {
       restore(state) {
         if (state && (typeof state.root !== "string" || typeof state.path !== "string" ||
             typeof state.hidden !== "boolean" || (state.preview !== null && typeof state.preview !== "string") ||
-            typeof state.downloadUncertain !== "boolean")) return false;
+            typeof state.downloadUncertain !== "boolean" ||
+            (state.selection !== undefined && (!Array.isArray(state.selection) ||
+              state.selection.length > 10000 || state.selection.some(id => typeof id !== "string"))) ||
+            (state.scroll !== undefined && (!Number.isFinite(state.scroll) || state.scroll < 0)) ||
+            (state.view !== undefined && !["grid", "list"].includes(state.view)))) return false;
         initial = state;
         return true;
       },

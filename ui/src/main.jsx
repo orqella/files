@@ -549,6 +549,14 @@ function FilesApp({ context, recovery }) {
   const swipeStart = useRef(null);
   const stageRef = useRef(null);
   const browserRef = useRef(null);
+  const fileBrowserRef = useRef(null);
+  const initialVisual = useRef(recovery?.initial);
+  const pendingVisual = useRef(null);
+  const visual = useRef({
+    selection: [], scroll: 0,
+    view: recovery?.initial?.view || (config.default_view === "grid" ? "grid" : "list"),
+  });
+  const [visualRevision, setVisualRevision] = useState(0);
   const roots = useMemo(
     () => mergeRoots(serverRoots, customRoots),
     [serverRoots, customRoots],
@@ -580,12 +588,32 @@ function FilesApp({ context, recovery }) {
   }, [preview]);
 
   useEffect(() => {
-    if (!hasView.current || !root) return;
+    if (!hasView.current || !root || pendingVisual.current) return;
     void recovery?.save?.({
       root, path, hidden, preview: preview?.file?.id || savedPreview,
+      ...visual.current,
       downloadUncertain: downloadBusy.current || transfer.includes("Download unconfirmed"),
     }, setRecoveryError);
-  }, [root, path, hidden, preview?.file?.id, savedPreview, transfer, recovery]);
+  }, [root, path, hidden, preview?.file?.id, savedPreview, transfer, recovery, visualRevision]);
+
+  useEffect(() => {
+    if (loading || !pendingVisual.current || !browserRef.current) return;
+    // Chonky mounts its virtual list after measuring the container. Observe that
+    // mount rather than guessing a delay or scrolling a different document.
+    const apply = () => {
+      const saved = pendingVisual.current, handle = fileBrowserRef.current;
+      const list = browserRef.current?.querySelector(".chonky-listContainer, .chonky-gridContainer");
+      if (!saved || !handle || (!list && files.length)) return;
+      pendingVisual.current = null;
+      handle.setFileSelection(new Set(saved.selection));
+      if (list) list.scrollTop = saved.scroll;
+      setVisualRevision(value => value + 1);
+    };
+    const observer = new MutationObserver(apply);
+    observer.observe(browserRef.current, { subtree: true, childList: true });
+    const frame = requestAnimationFrame(apply);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [loading, files]);
 
   const showToast = useCallback((message, bad = false) => {
     setToast({ message, bad });
@@ -647,6 +675,19 @@ function FilesApp({ context, recovery }) {
       if (generationId !== generation.current) return false;
       const resolvedPath = result.path || nextPath || "/";
       const previous = locationRef.current;
+      const entries = (result.entries || []).map(fileData);
+      const saved = initialVisual.current;
+      const restoring = saved?.root === nextRoot && saved?.path === resolvedPath;
+      const sameFolder = previous.root === nextRoot && previous.path === resolvedPath;
+      const current = restoring ? saved : sameFolder ? visual.current : { selection: [], scroll: 0 };
+      const available = new Set(entries.map(file => file.id));
+      visual.current = {
+        ...visual.current,
+        selection: (current.selection || []).filter(id => available.has(id)),
+        scroll: current.scroll || 0,
+      };
+      pendingVisual.current = visual.current;
+      if (restoring) initialVisual.current = null;
       locationRef.current = { root: nextRoot, path: resolvedPath };
       if (previous.root !== nextRoot || previous.path !== resolvedPath) {
         if (previous.root) setSavedPreview(null);
@@ -659,7 +700,7 @@ function FilesApp({ context, recovery }) {
       setRoot(nextRoot);
       setPath(resolvedPath);
       setHidden(Boolean(nextHidden));
-      setFiles((result.entries || []).map(fileData));
+      setFiles(entries);
       hasView.current = true;
       savePrefs({ root: nextRoot, path: resolvedPath, hidden: Boolean(nextHidden) });
       if (result.truncated) {
@@ -817,6 +858,7 @@ function FilesApp({ context, recovery }) {
     try {
       await recovery?.save?.({
         root, path, hidden, preview: previewRef.current?.file?.id || savedPreview,
+        ...visual.current,
         downloadUncertain: true,
       }, setRecoveryError);
       if (request !== transferId.current) return;
@@ -1321,6 +1363,19 @@ function FilesApp({ context, recovery }) {
   };
 
   const onFileAction = useCallback((data) => {
+    if (data.id === ChonkyActions.ChangeSelection.id) {
+      if (!pendingVisual.current && !loading) {
+        visual.current = { ...visual.current, selection: [...data.payload.selection] };
+        setVisualRevision(value => value + 1);
+      }
+      return;
+    }
+    if ([ChonkyActions.EnableGridView.id, ChonkyActions.EnableListView.id].includes(data.id)) {
+      visual.current = { ...visual.current, scroll: 0,
+        view: data.id === ChonkyActions.EnableGridView.id ? "grid" : "list" };
+      setVisualRevision(value => value + 1);
+      return;
+    }
     if (data.id === ChooseFolderAction.id) {
       chooseRoot();
       return;
@@ -1376,7 +1431,7 @@ function FilesApp({ context, recovery }) {
       showToast("This browser is read-only.", true);
       loadWith(root, path, hidden);
     }
-  }, [chooseRoot, download, hidden, HiddenFilesAction, loadWith, openPreview, path, root, showToast]);
+  }, [chooseRoot, download, hidden, HiddenFilesAction, loadWith, loading, openPreview, path, root, showToast]);
 
   const fileActions = useMemo(
     () => [
@@ -1391,7 +1446,7 @@ function FilesApp({ context, recovery }) {
     () => chainFor(rootName, path),
     [path, rootName],
   );
-  const defaultView = config.default_view === "grid"
+  const defaultView = (recovery?.initial?.view || config.default_view) === "grid"
     ? ChonkyActions.EnableGridView.id
     : ChonkyActions.EnableListView.id;
 
@@ -1451,7 +1506,12 @@ function FilesApp({ context, recovery }) {
         </div>
       ) : null}
 
-      <section className="files-browser" aria-busy={loading} ref={browserRef}>
+      <section className="files-browser" aria-busy={loading} ref={browserRef} onScrollCapture={event => {
+        if (pendingVisual.current || loading ||
+            !event.target.matches(".chonky-listContainer, .chonky-gridContainer")) return;
+        visual.current = { ...visual.current, scroll: event.target.scrollTop };
+        setVisualRevision(value => value + 1);
+      }}>
         {error && !hasView.current ? (
           <div className="empty files-error">
             <p>{error}</p>
@@ -1472,6 +1532,7 @@ function FilesApp({ context, recovery }) {
           </div>
         ) : (
           <FullFileBrowser
+            ref={fileBrowserRef}
             files={files}
             folderChain={folderChain}
             fileActions={fileActions}
